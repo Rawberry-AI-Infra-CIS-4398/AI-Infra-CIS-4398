@@ -203,7 +203,10 @@ def chat(request: ChatRequest, user_id: User, service: ChatService = Depends(get
                                                            message='The response could not be generated.'))
                 return
             completed = True
-            response = ChatResponse(conversation_id=str(request.conversation_id), turn_id=turn['id'], reply=''.join(parts))
+            response = ChatResponse(conversation_id=str(request.conversation_id), turn_id=turn['id'],
+                                    reply=''.join(parts),
+                                    retrieval_match_percent=turn.get('retrieval_match_percent'),
+                                    sources=turn.get('sources', []))
             yield _format_status_event(ChatStatusEvent(request_id=request_id, status='completed',
                                                        message='Response complete.', response=response))
         finally:
