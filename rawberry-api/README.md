@@ -271,7 +271,7 @@ uses temporary hash-based retrieval and reports `pending`. Processing is synchro
 
 Sources are shared within the medical or education corpus, independently of user
 identity. Uploading adds documents; there is no replacement or deletion route.
-GET on either upload path requires `X-User-ID` and returns document metadata,
+GET on either shared upload path requires no identity or developer-key header and returns document metadata,
 not file contents. Chat messages are history, not RAG source documents.
 
 ## Shared conversations

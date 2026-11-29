@@ -78,7 +78,7 @@ def database_health(store: Repository = Depends(get_store)) -> JSONResponse:
 
 def register_corpus_routes(path: str, domain: str) -> None:
     @router.get(path, response_model=list[DocumentRecord])
-    def get_documents(user_id: User, store: Repository = Depends(get_store)):
+    def get_documents(store: Repository = Depends(get_store)):
         return store.list_documents(corpus_owner(domain))
 
     description = 'Developer-only multipart upload using the files field. Supports PDF, DOCX, and UTF-8 TXT.'
@@ -175,6 +175,25 @@ def list_messages(conversation_id: UUID, user_id: User, store: Repository = Depe
     return store.list_messages(user_id, str(conversation_id))
 
 
+@router.put('/conversations/{conversation_id}/shares', response_model=ShareResponse)
+def set_shares(conversation_id: UUID, request: ShareRequest, user_id: User, store: Repository = Depends(get_store)):
+    if user_id in request.user_ids:
+        raise HTTPException(422, 'You cannot share a conversation with yourself.')
+    return ShareResponse(user_ids=store.set_conversation_shares(user_id, str(conversation_id), request.user_ids))
+
+@router.get('/conversations/{conversation_id}/shares', response_model=ShareResponse)
+def get_shares(conversation_id: UUID, user_id: User, store: Repository = Depends(get_store)):
+    return ShareResponse(user_ids=store.list_conversation_shares(user_id, str(conversation_id)))
+
+@router.get('/shared', response_model=list[ConversationRecord])
+def list_shared(user_id: User, store: Repository = Depends(get_store)):
+    return store.list_shared_conversations(user_id)
+
+@router.get('/shared/{conversation_id}', response_model=SharedConversation)
+def get_shared(conversation_id: UUID, user_id: User, store: Repository = Depends(get_store)):
+    return store.get_shared_conversation(user_id, str(conversation_id))
+
+
 @router.post('/chat', response_class=StreamingResponse,
              responses={200: {'content': {'text/event-stream': {}}}})
 def chat(request: ChatRequest, user_id: User, service: ChatService = Depends(get_chat_service)):
@@ -224,21 +243,3 @@ def chat(request: ChatRequest, user_id: User, service: ChatService = Depends(get
 
 def _format_status_event(event: ChatStatusEvent) -> str:
     return f'event: status\ndata: {event.model_dump_json()}\n\n'
-
-@router.put('/conversations/{conversation_id}/shares', response_model=ShareResponse)
-def set_shares(conversation_id: UUID, request: ShareRequest, user_id: User, store: Repository = Depends(get_store)):
-    if user_id in request.user_ids:
-        raise HTTPException(422, 'You cannot share a conversation with yourself.')
-    return ShareResponse(user_ids=store.set_conversation_shares(user_id, str(conversation_id), request.user_ids))
-
-@router.get('/conversations/{conversation_id}/shares', response_model=ShareResponse)
-def get_shares(conversation_id: UUID, user_id: User, store: Repository = Depends(get_store)):
-    return ShareResponse(user_ids=store.list_conversation_shares(user_id, str(conversation_id)))
-
-@router.get('/shared', response_model=list[ConversationRecord])
-def list_shared(user_id: User, store: Repository = Depends(get_store)):
-    return store.list_shared_conversations(user_id)
-
-@router.get('/shared/{conversation_id}', response_model=SharedConversation)
-def get_shared(conversation_id: UUID, user_id: User, store: Repository = Depends(get_store)):
-    return store.get_shared_conversation(user_id, str(conversation_id))
