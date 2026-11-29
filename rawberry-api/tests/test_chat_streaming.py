@@ -12,6 +12,7 @@ from starlette.requests import ClientDisconnect
 
 from app.api.routes import get_chat_service
 from app.config import Settings
+from app.conversation import CONVERSATION_TTL_SECONDS
 from app.main import create_app
 from app.repository import StorageError
 from app.services.chat_service import ChatService
@@ -78,7 +79,7 @@ def test_only_chat_is_exposed(setup):
 
 
 @pytest.mark.parametrize('failure', ['provider', 'empty', 'retrieval', 'persistence'])
-def test_stream_failure_does_not_save_a_partial_answer(setup, monkeypatch, failure):
+def test_stream_failure_does_not_save_a_partial_answer(setup, monkeypatch, caplog, failure):
     store, llm, _, client, body = setup
     def broken_stream(*args, **kwargs):
         yield 'Partial'
@@ -100,6 +101,17 @@ def test_stream_failure_does_not_save_a_partial_answer(setup, monkeypatch, failu
     events = sse_events(response.text)
     assert response.status_code == 200
     assert events[-1][1]['status'] == 'failed'
+    records = [record for record in caplog.records if record.name == 'app.api.routes'
+               and record.getMessage().startswith('Chat streaming generation failed:')]
+    assert len(records) == 1
+    record = records[0]
+    assert record.levelname == 'ERROR'
+    assert record.exc_info is not None
+    assert events[-1][1]['request_id'] in record.getMessage()
+    assert body['conversation_id'] in record.getMessage()
+    assert store.list_messages('alice', body['conversation_id'])[0]['turn_id'] in record.getMessage()
+    if failure != 'empty':
+        assert 'private provider details' in caplog.text
     assert 'private provider details' not in response.text
     assert not any(event.get('status') == 'completed' for _, event in events)
     messages = store.list_messages('alice', body['conversation_id'])
@@ -115,7 +127,7 @@ def test_stream_preflight_checks(setup, monkeypatch):
     store.start_turn('alice', body['conversation_id'], 'pending')
     assert client.post(path, json=body).status_code == 409
     now = store._now()
-    monkeypatch.setattr(store, '_now', lambda: now + timedelta(hours=25))
+    monkeypatch.setattr(store, '_now', lambda: now + timedelta(seconds=CONVERSATION_TTL_SECONDS + 1))
     assert client.post(path, json=body).status_code == 404
 
 
