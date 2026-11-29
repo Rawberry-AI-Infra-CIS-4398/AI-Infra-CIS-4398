@@ -21,6 +21,7 @@ from app.retrieval.embeddings import (
     VertexEmbeddingProvider,
     validate_embedding,
 )
+from app.corpora import corpus_owner
 REQUIRED_SCHEMA_VERSION = 'baseline_001'
 
 
@@ -181,11 +182,27 @@ class PostgresRepository:
                 "WHERE d.user_id = %s AND d.public_id IS NOT NULL ORDER BY d.uploaded_at, d.id, c.chunk_index", (user_id,)
             ).fetchall()
 
-    def search_chunks(self, user_id: str, query: str, limit: int = 3, domain: str | None = None) -> list[dict[str, Any]]:
-        """Embed only the question and rank this user's compatible stored vectors."""
+    def search_chat_chunks(self, user_id, query, domain, limit=3):
+        """Search the shared corpus and personal uploads with one query vector."""
         if not user_id or not query.strip() or limit <= 0:
             return []
+
+        owner = corpus_owner(domain)
         vector = self._embed(query, query=True)
+
+        corpus_chunks = self._search_chunks_with_vector(
+            owner, vector, limit
+        )
+        personal_chunks = self._search_chunks_with_vector(
+            user_id, vector, limit, domain
+        )
+
+        chunks = corpus_chunks + personal_chunks
+        chunks.sort(key=lambda chunk: chunk['similarity'], reverse=True)
+        return chunks[:limit]
+
+    def _search_chunks_with_vector(self, user_id, vector, limit=3, domain=None):
+        """Search using an already-generated query vector."""
         with self._connection() as connection:
             # CASE prevents pgvector from comparing legacy embeddings with incompatible dimensions.
             # Owner filtering happens in SQL; other users' chunk content never enters the application.

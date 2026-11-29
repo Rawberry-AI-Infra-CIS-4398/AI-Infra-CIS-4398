@@ -74,7 +74,7 @@ def test_education_json_metadata_and_chunks_survive_restart(database_url):
         listed = client.get('/uploadedu', headers={'X-User-ID': 'alice'}).json()[0]
         assert listed['metadata']['education'] == {key: value for key, value in record.items() if key != 'text'}
         assert store.get_document_content('corpus:education', identifier) == raw
-        chunks = store.search_chunks('corpus:education', 'Saratoga reference code')
+        chunks = store.search_chat_chunks('alice', 'Saratoga reference code', 'education')
         assert chunks and chunks[0]['text'] == record['text'][0]
         assert chunks[0]['page_number'] is None
 
@@ -142,12 +142,15 @@ def test_uploaded_pdf_is_embedded_and_answers_chat_with_its_page(database_url):
         assert uploaded.status_code == 201
         assert uploaded.json()[0]['embedding_status'] == 'completed'
         assert uploaded.json()[0]['chunk_count'] == 2
-        results = repository.search_chunks('corpus:education', 'zebra migration')
+        results = repository.search_chat_chunks('alice', 'zebra migration', 'education')
         assert (results[0]['text'], results[0]['page_number']) == ('zebra migration patterns', 2)
         conversation_id = client.post('/conversations', json={'domain': 'education', 'title': 'PDF'}).json()['id']
         chat = client.post('/chat', json={'conversation_id': conversation_id, 'message': 'zebra migration?'})
         assert 'zebra migration patterns' in chat_result(chat)['reply']
-    assert repository.search_chunks('bob', 'zebra migration') == []
+    
+    shared_results = repository.search_chat_chunks('bob', 'zebra migration', 'education')
+    assert shared_results[0]['document_id'] == uploaded.json()[0]['document_id']
+    assert repository.search_chat_chunks('bob', 'zebra migration', 'medical') == []
 
 
 def test_ingestion_pipeline_indexes_documents_for_search(database_url):
@@ -157,14 +160,16 @@ def test_ingestion_pipeline_indexes_documents_for_search(database_url):
     raw_bytes = path.read_bytes()
     repository = PostgresRepository(database_url)
     document_id = ingestion_pipeline.ingest_document(
-        repository, 'alice', str(path), raw_bytes, ingestion_pipeline.extract_pages('.txt', raw_bytes))
+        repository, 'corpus:education', str(path), raw_bytes,
+        ingestion_pipeline.extract_pages('.txt', raw_bytes)
+    )
 
-    documents = repository.list_documents('alice')
+    documents = repository.list_documents('corpus:education')
     assert [(d['id'], d['embedding_status']) for d in documents] == [(document_id, 'completed')]
-    assert documents[0]['chunk_count'] == len(repository.list_chunks('alice')) > 1
-    results = repository.search_chunks('alice', path.read_text().split('.')[0])
+    assert documents[0]['chunk_count'] == len(repository.list_chunks('corpus:education')) > 1
+    results = repository.search_chat_chunks('alice', path.read_text().split('.')[0], 'education')
     assert results and results[0]['document_id'] == document_id
-    assert repository.search_chunks('bob', 'google') == []
+    assert repository.search_chat_chunks('bob', 'google', 'medical') == []
 
 
 def test_invalid_api_batch_writes_nothing(database_url):
@@ -237,7 +242,7 @@ def test_pgvector_persists_ranks_and_filters_owners_and_models(database_url):
     repository = PostgresRepository(database_url, embeddings=Vectors())
     def save(owner, text):
         document = {'id': str(uuid4()), 'filename': 'notes.txt', 'file_type': '.txt',
-                    'size_bytes': len(text), 'metadata': {}}
+            'size_bytes': len(text), 'metadata': {'domain': 'education'}}
         statuses = repository.save_documents(owner, [(document, text.encode(), [
             {'chunk_index': 0, 'text': text, 'page_number': 4, 'status': 'pending'},
         ])])
@@ -250,20 +255,20 @@ def test_pgvector_persists_ranks_and_filters_owners_and_models(database_url):
     save('bob', 'exact')
     # A recreated repository reads the stored vectors, not regenerated document vectors.
     restarted = PostgresRepository(database_url, embeddings=Vectors())
-    results = restarted.search_chunks('alice', 'question', limit=5)
+    results = restarted.search_chat_chunks('alice', 'question', 'education', limit=5)
     assert [r['document_id'] for r in results] == [exact, related]
     assert [r['similarity'] for r in results] == pytest.approx([1.0, 0.8])
     assert results[0]['page_number'] == 4
-    assert len(restarted.search_chunks('alice', 'question', limit=1)) == 1
-    assert restarted.search_chunks('nobody', 'question') == []
-    assert restarted.search_chunks('alice', '  ') == []
-    assert restarted.search_chunks('alice', 'question', limit=0) == []
-
+    assert len(restarted.search_chat_chunks('alice', 'question', 'education', limit=1)) == 1
+    assert restarted.search_chat_chunks('nobody', 'question', 'education') == []
+    assert restarted.search_chat_chunks('alice', 'question', 'medical') == []
+    assert restarted.search_chat_chunks('alice', '  ', 'education') == []
+    assert restarted.search_chat_chunks('alice', 'question', 'education', limit=0) == []
     with psycopg.connect(database_url) as connection:
         assert connection.execute('SELECT DISTINCT vector_dims(vector) FROM embedding').fetchall() == [(768,)]
         connection.execute('UPDATE embedding SET model = %s WHERE model = %s AND vector_dims(vector) = 768',
                            ('another-model', EMBEDDING_MODEL))
-    assert restarted.search_chunks('alice', 'question') == []
+    assert restarted.search_chat_chunks('alice', 'question', 'education') == []
 
 
 def test_embedding_failure_writes_no_documents(database_url):
@@ -348,7 +353,7 @@ def test_persistent_retrieval_reaches_gemini_with_only_owned_context(database_ur
         assert [entry['status'] for entry in history] == ['completed', 'completed']
 
     calls = sdk_client.models.embed_content.call_args_list
-    assert len(calls) == 2
+    assert len(calls) == 1
 
     for call in calls:
         assert call.kwargs['contents'] == question

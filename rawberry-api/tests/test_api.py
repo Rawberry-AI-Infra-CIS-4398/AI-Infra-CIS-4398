@@ -273,7 +273,7 @@ def test_pdf_upload_chunks_each_page_with_its_page_number(client):
     chunks = client.app.state.store.list_chunks('corpus:education')
     assert [(c['chunk_index'], c['page_number'], c['text']) for c in chunks] == [
         (0, 1, 'alpha first page'), (1, 3, 'gamma third page')]
-    assert client.app.state.store.search_chunks('corpus:education', 'gamma')[0]['page_number'] == 3
+    assert client.app.state.store.search_chat_chunks('alice', 'gamma', 'education')[0]['page_number'] == 3
     # A PDF without a text layer (e.g. a scan) is stored but has nothing to search yet.
     
     scan = upload(client, make_pdf(''), name='scan.pdf')
@@ -427,4 +427,4 @@ def test_upload_chunks_reach_stage_one_retrieval(client, monkeypatch):
     assert response.status_code == 200
     assert 'The moon orbits Earth every 27 days.' in chat_result(response)['reply']
     assert 'Answer in one sentence.' not in chat_result(response)['reply']  # mock echoes only message content
-    assert owners == ['corpus:education', 'alice']
+    assert owners == ['alice']
