@@ -4,7 +4,7 @@ from uuid import UUID, uuid4
 
 from fastapi import HTTPException
 
-from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Request, Response, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.concurrency import iterate_in_threadpool, run_in_threadpool
 
@@ -48,8 +48,8 @@ def get_document_service(store: Repository = Depends(get_store)) -> DocumentServ
 @router.get('/', response_model=RootResponse)
 def read_root() -> RootResponse:
     return RootResponse(message='RAWBerry API is running', available_endpoints=[
-        '/health', '/upload', '/documents', '/uploadmedical', '/uploadedu', '/chat', '/chat/stream',
-        '/me/system-prompt', '/conversations', '/conversations/{conversation_id}/messages',
+        '/health', '/health/db', '/upload', '/uploadmedical', '/uploadedu', '/chat',
+        '/me/system-prompt', '/conversations', '/conversations/{conversation_id}', '/conversations/{conversation_id}/messages',
         '/conversations/{conversation_id}/shares', '/shared', '/shared/{conversation_id}',
     ])
 
@@ -82,12 +82,20 @@ def register_corpus_routes(path: str, domain: str) -> None:
         return store.list_documents(corpus_owner(domain))
 
     description = 'Developer-only multipart upload using the files field. Supports PDF, DOCX, and UTF-8 TXT.'
-    if domain == 'education':
-        description += (' Education also accepts UTF-8 .json source objects with a nonempty text array and optional '
-                        'authors, institution, citation, title, header, date_published, date_added, start_page, and source_id. '
-                        'Source metadata is preserved separately from searchable text.')
+    description += (
+        ' Also accepts UTF-8 .json source objects with a nonempty text array and optional '
+        'authors, institution, citation, title, header, date_published, date_added, '
+        'start_page, and source_id.'
+    )
+    if domain == 'medical':
+        description += (
+            ' Medical JSON may instead contain body sections with heading, paragraphs, '
+            'and nested subsections, an optional abstract, and author objects with names.'
+        )
+    description += ' Source metadata is preserved separately from searchable text.'
 
-    @router.post(path, response_model=list[UploadResponse], description=description,
+
+    @router.post(path, response_model=list[UploadResponse], status_code=201, description=description,
                  dependencies=[Depends(require_developer)], responses={
                      400: {'model': UploadErrorResponse}, 413: {'model': UploadErrorResponse},
                  })
@@ -104,12 +112,12 @@ register_corpus_routes('/uploadedu', 'education')
 
 # User uploads go through the same ingestion as the corpora, scoped to X-User-ID and the
 # frontend's domain; chats only search the user's uploads from their own domain.
-@router.get('/documents', response_model=list[DocumentRecord])
+@router.get('/upload', response_model=list[DocumentRecord])
 def get_user_documents(domain: ChatDomain, user_id: User, store: Repository = Depends(get_store)):
     return store.list_documents(user_id, domain)
 
 
-@router.post('/upload', response_model=list[UploadResponse], responses={
+@router.post('/upload', response_model=list[UploadResponse], status_code=201, responses={
     400: {'model': UploadErrorResponse}, 413: {'model': UploadErrorResponse},
 })
 def upload_user_document(
@@ -118,6 +126,12 @@ def upload_user_document(
     files: Annotated[list[UploadFile], File(..., json_schema_extra={'items': {'type': 'string', 'format': 'binary'}})],
     service: DocumentService = Depends(get_document_service),
 ):
+    """Upload one or more personal files using repeated multipart files fields.
+
+    Set X-User-ID and select medical or education as domain. Each Swagger
+    'Add string item' slot is a file picker, not a pasted-text input. Select a
+    file in every added slot. All selected files are validated before any are stored.
+    """
     return service.upload_document(user_id, files, domain)
 
 
@@ -141,6 +155,19 @@ def create_conversation(request: ConversationRequest, user_id: User, store: Repo
 @router.get('/conversations', response_model=list[ConversationRecord])
 def list_conversations(user_id: User, store: Repository = Depends(get_store)):
     return store.list_conversations(user_id)
+
+
+@router.delete('/conversations/{conversation_id}', status_code=204, response_class=Response,
+               responses={404: {'description': 'Conversation missing, expired, or not owned by this user'}})
+def delete_conversation(conversation_id: UUID, user_id: User, store: Repository = Depends(get_store)):
+    """Permanently delete an owned conversation, its messages, and sharing access.
+
+    Supply the owner's X-User-ID header. Uploaded documents and user preferences
+    are preserved. Deletion is allowed during generation; late results cannot
+    restore the conversation. Success returns 204 with no response body.
+    """
+    store.delete_conversation(user_id, str(conversation_id))
+    return Response(status_code=204)
 
 
 @router.get('/conversations/{conversation_id}/messages', response_model=list[MessageRecord])

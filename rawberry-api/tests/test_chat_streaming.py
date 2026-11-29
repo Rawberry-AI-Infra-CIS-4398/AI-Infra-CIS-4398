@@ -88,7 +88,7 @@ def test_stream_failure_does_not_save_a_partial_answer(setup, monkeypatch, failu
     elif failure == 'empty':
         llm.stream_reply.side_effect = lambda *args, **kwargs: iter([])
     elif failure == 'retrieval':
-        monkeypatch.setattr(store, 'search_chunks', MagicMock(side_effect=StorageError('private provider details')))
+        monkeypatch.setattr(store, 'search_chat_chunks', MagicMock(side_effect=StorageError('private provider details')))
     else:
         finish = store.finish_turn
         def fail_completion(user, identifier, turn, reply):
@@ -124,10 +124,10 @@ def test_stream_uses_domain_history_and_separate_preferences(setup, monkeypatch)
     first = store.start_turn('alice', body['conversation_id'], 'Prior question')
     store.finish_turn('alice', body['conversation_id'], first['id'], 'Prior answer')
     store.set_system_prompt('alice', 'Be concise')
-    search = MagicMock(return_value=[{'text': 'Education context'}])
-    monkeypatch.setattr(store, 'search_chunks', search)
+    search = MagicMock(return_value=[{'text': 'Education context', 'similarity': 0.9}])
+    monkeypatch.setattr(store, 'search_chat_chunks', search)
     client.post('/chat', json=body)
-    search.assert_called_once_with('corpus:education', 'hello', limit=3)
+    search.assert_called_once_with('alice', 'hello', 'education', limit=3)
     prompt = llm.stream_reply.call_args.args[0]
     assert all(text in prompt for text in ['Prior question', 'Prior answer', 'Education context', 'hello'])
     assert 'Be concise' not in prompt

@@ -29,8 +29,8 @@ Set environment variables before starting the API; `.env` files are not loaded a
 | Variable | Purpose |
 | --- | --- |
 | `DATABASE_URL` | PostgreSQL connection string. Without it, storage is in memory and disappears on restart; separate processes do not share data. |
-| `DEVELOPER_UPLOAD_API_KEY` | Secret required for document uploads. Uploads are disabled if unset. |
-| `USE_MOCK_CHAT` | Defaults to `true`. Set to `false` for real Gemini answers. |
+| `DEVELOPER_UPLOAD_API_KEY` | Secret required for shared corpus uploads. Developer uploads are disabled if unset. |
+| `USE_MOCK_CHAT` | Defaults to `true`. Set to `false` for real Gemini answers; a missing Google Cloud project then prevents startup instead of falling back to mock chat. |
 | `GOOGLE_CLOUD_PROJECT` | Google Cloud project for Vertex AI. |
 | `GOOGLE_CLOUD_LOCATION` | Vertex AI location; defaults to `global`. |
 | `GEMINI_MODEL` | Chat model; defaults to `gemini-2.5-flash`. |
@@ -59,14 +59,17 @@ reject extra fields; identity belongs in the header, not the body.
 | `GET /` | Return the API status message and endpoint list. |
 | `GET /health` | Check that the API process is running. |
 | `GET /health/db` | Check connectivity to the configured PostgreSQL database. |
-| `POST /uploadmedical` | Upload source documents to the shared medical RAG corpus. |
+| `POST /uploadmedical` | Upload source documents, including source JSON files, to the shared medical RAG corpus. |
 | `POST /uploadedu` | Upload source documents, including education JSON files, to the shared education RAG corpus. |
+| `POST /upload` | Upload personal PDF, DOCX, or TXT files; requires `X-User-ID` and multipart `domain` (`medical` or `education`). |
+| `GET /upload` | List the current user's document metadata; requires `X-User-ID` and query parameter `domain` (`medical` or `education`). |
 | `GET /uploadmedical` | List metadata for medical source documents. |
 | `GET /uploadedu` | List metadata for education source documents. |
 | `GET /me/system-prompt` | Read the current user's response preferences. |
 | `PUT /me/system-prompt` | Set or clear the current user's response preferences. |
 | `POST /conversations` | Create a conversation with a fixed medical or education domain. |
 | `GET /conversations` | List the current user's non-expired conversations. |
+| `DELETE /conversations/{conversation_id}` | Permanently delete an owned conversation, its messages, and sharing access. |
 | `GET /conversations/{conversation_id}/messages` | Read the owner's saved conversation messages. |
 | `POST /chat` | Stream progress updates and Gemini answer chunks over SSE, then save the completed exchange. |
 | `PUT /conversations/{conversation_id}/shares` | Replace the users granted read-only access to an owned conversation. |
@@ -127,6 +130,8 @@ ordered messages with role, content, turn ID, status, and timestamp.
 
 - `GET /conversations` lists the user's conversations, including titles and descriptions.
 - `GET /conversations/{conversation_id}/messages` returns an owned conversation's messages.
+- `DELETE /conversations/{conversation_id}` requires the owner's `X-User-ID` header and returns **204 with no body**. Missing, expired, already deleted, or another user's conversations return 404. No JSON body is required.
+- Deletion removes saved turns, messages/citations, and sharing access; uploaded documents and response preferences remain. A pending generation cannot restore a deleted conversation.
 - The first successful exchange supplies a short description; the title remains caller-supplied.
 - Conversations expire after **24 hours of inactivity**. Reading history does not extend this period.
 - Only one generation may run per conversation. Concurrent requests return 409; abandoned pending turns can recover after five minutes.
@@ -138,6 +143,70 @@ shared corpus. Set response preferences using `PUT /me/system-prompt` with
 apply to subsequent turns across the user's conversations.
 
 ## Document uploads
+
+Users upload personal files through `POST /upload` with `X-User-ID`, a required
+multipart `domain` field (`medical` or `education`), and one or more `files`.
+In Swagger, click **Try it out**, enter `X-User-ID`, choose a domain, and use
+**Choose File** for each item. **Add string item** adds another file picker;
+it is not a pasted-text field. For three PDFs, add three items and select one PDF
+per item. Remove unused empty items. An invalid selected file rejects the whole batch.
+The 201 response must contain one result per file, with its filename and document ID.
+Confirm all returned IDs appear in `GET /upload` with the same user and domain;
+personal uploads are not listed by `/uploadedu` or `/uploadmedical`.
+
+Swagger automatically splits large selections for `/upload`, `/uploadedu`, and
+`/uploadmedical` into sequential requests targeting **30 MiB or less**, including
+a multipart overhead allowance. This stays below Cloud Run's **32 MiB HTTP/1
+request limit**. Each file must still be at most **25 MiB**; the client checks
+the whole selection before sending anything. Files are never split into fragments.
+
+On success, Swagger combines the per-request results into one 201 response array.
+Each request is atomic, but the complete selection spans multiple transactions:
+if a later batch fails, earlier batches remain stored. The error response contains
+`uploaded` (completed results), `failed_files`, and `not_attempted_files` with
+zero-based selection indices and filenames. Retry only the remaining files.
+If `may_have_completed` is true, check `GET /upload` (or the matching corpus list)
+before retrying because the last batch's result is uncertain. Only explicit 413
+rejections of multi-file requests are split and retried automatically.
+
+Frontend teams can use the same helper, served at `/static/upload-client.js`:
+
+```html
+<script src="https://YOUR_API_HOST/static/upload-client.js"></script>
+```
+
+```javascript
+const uploadFetch = RAWBerryUploads.createUploadFetch();
+const body = new FormData();
+body.append('domain', 'education');
+for (const file of selectedFiles) body.append('files', file);
+const response = await uploadFetch('https://YOUR_API_HOST/upload', {
+  method: 'POST', headers: { 'X-User-ID': authenticatedUserId }, body,
+});
+const result = await response.json(); // Array on success; detailed error on failure.
+```
+
+Call through the authenticated upstream backend as required by your deployment;
+the helper does not authenticate user IDs or configure cross-origin access. Shared
+corpus uploads must keep developer credentials in trusted tooling. Raw curl/API
+requests are not automatically split: keep their combined size below the platform
+limit. Increasing the server's per-file limit does not bypass Cloud Run's limit.
+
+Client tests: `node --test tests/e2e/upload-client.test.mjs` from the repository root.
+
+For example, from a terminal with two local TXT files:
+
+```powershell
+curl.exe -X POST "http://127.0.0.1:8000/upload" -H "X-User-ID: alice" -F "domain=education" -F "files=@first.txt" -F "files=@second.txt"
+```
+
+List those files with `GET /upload?domain=education` (or `medical`) using the
+same user header. Both methods use the same path; no `/documents` endpoint is exposed.
+Personal uploads accept PDF, DOCX, and TXT. Chat searches the conversation's
+shared corpus and that user's personal uploads in the same domain, then uses
+the top three matches overall. Other users' uploads and other domains are excluded.
+Existing personal documents without a domain tag are excluded from these domain-filtered
+lists and searches; re-upload them with the appropriate domain. No schema migration is required.
 
 Developers upload sources through `POST /uploadmedical` or `POST /uploadedu` using
 `X-Developer-Key`. Send multipart form data under `files`, repeating that field for
@@ -151,7 +220,7 @@ Supported files: **PDF, DOCX, and UTF-8 TXT**, up to **25 MiB per file**. Readab
 text is extracted, cleaned, and chunked for retrieval. OCR is not supported.
 Unreadable files or files with no readable text are rejected.
 
-`/uploadedu` also accepts **UTF-8 `.json` files**, with the same developer key,
+`/uploadedu` and `/uploadmedical` also accept **UTF-8 `.json` files**, with the same developer key,
 multipart `files` field, and 25 MiB limit. Each file contains one source object:
 
 ```json
@@ -176,10 +245,12 @@ Other supported fields are optional: `authors` (string array), `institution`
 (string or null), `citation`, `title`, `header`, and `source_id` (strings),
 `date_published` and `date_added` (ISO 8601 timestamps with time zones, or null),
 and `start_page` (positive integer or null). Unknown fields, arrays of source
-objects, malformed JSON, and invalid field types return 400 `INVALID_EDU_JSON`.
+objects, malformed JSON, and invalid field types return 400 `INVALID_EDU_JSON`
+for education or `INVALID_MEDICAL_JSON` for medical.
 
-Source fields are stored under each document's `metadata.education`, visible
-through `GET /uploadedu`. `date_added` remains a source-supplied date. An empty
+Source fields are stored under each document's `metadata.education` or
+`metadata.medical`, visible through GET on the corresponding upload path.
+`date_added` remains a source-supplied date. An empty
 institution becomes null. `start_page` is a source reference; chunk page numbers
 remain null because fragments do not identify page boundaries. Saving citation
 metadata does not automatically add citations to chat answers. Re-uploading adds
@@ -190,7 +261,8 @@ curl.exe -X POST "http://127.0.0.1:8000/uploadedu" -H "X-Developer-Key: $env:DEV
 ```
 
 Run this example from the repository root. JSON can be mixed with other supported
-file types in a batch; one invalid file rejects the batch. `/uploadmedical`
+file types in a batch; one invalid file rejects the batch. Both developer upload
+paths accept PDF, DOCX, TXT, and the same source JSON structure. Personal `/upload`
 continues to accept PDF, DOCX, and TXT only.
 
 Upload responses include document IDs, chunk counts, and `embedding_status`.

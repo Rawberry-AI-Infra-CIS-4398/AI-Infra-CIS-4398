@@ -8,6 +8,7 @@ from uuid import uuid4
 from app.conversation import CONVERSATION_TTL_SECONDS, TURN_TIMEOUT_SECONDS, describe_exchange, messages_from_turns
 from app.repository import ConversationBusy, ResourceNotFound
 from app.retrieval.chunk_search import search_owned_chunks
+from app.corpora import corpus_owner
 
 
 class InMemoryStore:
@@ -49,13 +50,24 @@ class InMemoryStore:
         with self._lock:
             document_ids = {d['id'] for d in self.list_documents(user_id)}
             return deepcopy([c for c in self._chunks if c['document_id'] in document_ids])
+    
+    def search_chat_chunks(self, user_id, query, domain, limit=3):
+        """Search shared and personal chunks together."""
+        if not user_id or not query.strip() or limit <= 0:
+            return []
 
-    def search_chunks(self, user_id: str, query: str, limit: int = 3, domain: str | None = None) -> list[dict[str, Any]]:
-        chunks = self.list_chunks(user_id)
-        if domain is not None:
-            document_ids = {d['id'] for d in self.list_documents(user_id, domain)}
-            chunks = [c for c in chunks if c['document_id'] in document_ids]
-        return search_owned_chunks(user_id, chunks, query, limit)
+        corpus_chunks = self.list_chunks(corpus_owner(domain))
+
+        documents = self.list_documents(user_id, domain)
+        document_ids = {document['id'] for document in documents}
+        personal_chunks = [
+            chunk for chunk in self.list_chunks(user_id)
+            if chunk['document_id'] in document_ids
+        ]
+
+        return search_owned_chunks(
+            user_id, corpus_chunks + personal_chunks, query, limit
+        )
 
     def get_system_prompt(self, user_id: str) -> str:
         with self._lock:
@@ -81,6 +93,13 @@ class InMemoryStore:
         with self._lock:
             return deepcopy([c for c in self._conversations.values() if c['user_id'] == user_id
                              and (self._now() - c['updated_at']).total_seconds() < CONVERSATION_TTL_SECONDS])
+
+    def delete_conversation(self, user_id: str, conversation_id: str) -> None:
+        with self._lock:
+            self._owned_conversation(user_id, conversation_id)
+            del self._conversations[conversation_id]
+            self._turns.pop(conversation_id, None)
+            self._shares.pop(conversation_id, None)
 
     def _owned_conversation(self, user_id: str, conversation_id: str) -> dict[str, Any]:
         conversation = self._conversations.get(conversation_id)

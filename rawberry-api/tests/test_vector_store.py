@@ -61,23 +61,58 @@ def test_search_uses_query_embeddings_and_safe_sql_parameters(monkeypatch):
     provider = MagicMock()
     provider.embed_query.return_value = [1.0] + [0.0] * 767
     repository = PostgresRepository('unused', embeddings=provider)
+
+    corpus_match = {'text': 'shared result', 'similarity': 0.8}
+    personal_match = {'text': 'personal result', 'similarity': 0.9}
+
     connection = MagicMock()
-    connection.execute.return_value.fetchall.return_value = [{'text': 'result'}]
+    connection.execute.return_value.fetchall.side_effect = [
+        [corpus_match],
+        [personal_match],
+    ]
 
     @contextmanager
     def connect():
         yield connection
 
     monkeypatch.setattr(repository, '_connection', connect)
+
     owner = "alice' OR TRUE --"
-    assert repository.search_chunks(owner, 'question', 2) == [{'text': 'result'}]
-    statement, parameters = connection.execute.call_args.args
-    assert owner not in statement
-    assert 'd.user_id = %s' in statement
-    assert parameters[2:] == (owner, EMBEDDING_MODEL, 2)
+    results = repository.search_chat_chunks(
+        owner, 'question', 'education', limit=2
+    )
+
+    assert results == [personal_match, corpus_match]
     provider.embed_query.assert_called_once_with('question')
     provider.embed_document.assert_not_called()
+
+    calls = connection.execute.call_args_list
+    assert len(calls) == 2
+
+    corpus_statement, corpus_parameters = calls[0].args
+    personal_statement, personal_parameters = calls[1].args
+
+    for statement in [corpus_statement, personal_statement]:
+        assert owner not in statement
+        assert 'd.user_id = %s' in statement
+
+    assert corpus_parameters[2:] == (
+        'corpus:education', EMBEDDING_MODEL, None, None, 2
+    )
+    assert personal_parameters[2:] == (
+        owner, EMBEDDING_MODEL, 'education', 'education', 2
+    )
+
+    # Both database searches receive the same query vector.
+    assert corpus_parameters[1] == personal_parameters[1]
+
     provider.reset_mock()
-    assert repository.search_chunks('alice', ' ') == []
-    assert repository.search_chunks('alice', 'question', 0) == []
+    connection.execute.reset_mock()
+
+    assert repository.search_chat_chunks('alice', ' ', 'education') == []
+    assert repository.search_chat_chunks(
+        'alice', 'question', 'education', limit=0
+    ) == []
+
     provider.embed_query.assert_not_called()
+    connection.execute.assert_not_called()

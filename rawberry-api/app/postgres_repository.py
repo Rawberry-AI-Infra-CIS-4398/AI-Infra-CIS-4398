@@ -3,12 +3,13 @@
 Connections are scoped to an operation; uploads use one transaction for the batch.
 No DDL is run by the application. Create the database from rawberry-db/init/schema.sql before startup.
 """
-
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import json
 from typing import Any
 
 from app.repository import StorageError
+from app.retrieval import embeddings as embedding_types
 from uuid import uuid4
 
 from app.conversation import CONVERSATION_TTL_SECONDS, TURN_TIMEOUT_SECONDS, describe_exchange, messages_from_turns
@@ -20,6 +21,7 @@ from app.retrieval.embeddings import (
     VertexEmbeddingProvider,
     validate_embedding,
 )
+from app.corpora import corpus_owner
 REQUIRED_SCHEMA_VERSION = 'baseline_001'
 
 
@@ -75,9 +77,26 @@ class PostgresRepository:
         """
         from psycopg.types.json import Jsonb
 
-        # Generate the entire batch before writing, so a provider failure cannot leave partial uploads.
-        # shortcut: embedding is synchronous; move large document batches to a worker when needed.
-        vectors = [[self._embed(chunk['text']) for chunk in chunks] for _, _, chunks in documents]
+        # Generate all embeddings before writing any documents.
+        vectors = []
+        for _, _, chunks in documents:
+            texts = [chunk['text'] for chunk in chunks]
+
+            if isinstance(
+                self.embeddings, embedding_types.VertexEmbeddingProvider
+            ):
+                try:
+                    document_vectors = self.embeddings.embed_documents(texts)
+                    vectors.append([
+                        json.dumps(vector, allow_nan=False)
+                        for vector in document_vectors
+                    ])
+                except Exception as exc:
+                    raise StorageError("Embedding generation failed") from exc
+            else:
+                # Keep existing support for fake and custom embedding providers.
+                with ThreadPoolExecutor(max_workers=8) as executor:
+                    vectors.append(list(executor.map(self._embed, texts)))
         statuses = ['completed' if chunks else 'pending' for _, _, chunks in documents]
         with self._connection() as connection:
             for (document, content, chunks), embeddings, embedding_status in zip(documents, vectors, statuses, strict=True):
@@ -90,6 +109,32 @@ class PostgresRepository:
                      document['size_bytes'], embedding_status, Jsonb(document.get('metadata', {}))),
                 ).fetchone()
                 internal_id = row['id']
+
+                metadata = document.get('metadata', {})
+                source = metadata.get('medical') or metadata.get('education') or {}
+
+                for name in source.get('authors', []):
+                    name = name.strip()
+                    if not name:
+                        continue
+
+                    author = connection.execute(
+                        "SELECT id FROM author WHERE name = %s ORDER BY id LIMIT 1",
+                        (name,),
+                    ).fetchone()
+
+                    if author is None:
+                        author = connection.execute(
+                            "INSERT INTO author(name) VALUES (%s) RETURNING id",
+                            (name,),
+                        ).fetchone()
+
+                    connection.execute(
+                        "INSERT INTO document_author(document_id, author_id) "
+                        "VALUES (%s, %s) ON CONFLICT DO NOTHING",
+                        (internal_id, author['id']),
+                    )
+
                 connection.execute(
                     "INSERT INTO document_content(document_id, content) VALUES (%s, %s)",
                     (internal_id, content),
@@ -137,11 +182,27 @@ class PostgresRepository:
                 "WHERE d.user_id = %s AND d.public_id IS NOT NULL ORDER BY d.uploaded_at, d.id, c.chunk_index", (user_id,)
             ).fetchall()
 
-    def search_chunks(self, user_id: str, query: str, limit: int = 3, domain: str | None = None) -> list[dict[str, Any]]:
-        """Embed only the question and rank this user's compatible stored vectors."""
+    def search_chat_chunks(self, user_id, query, domain, limit=3):
+        """Search the shared corpus and personal uploads with one query vector."""
         if not user_id or not query.strip() or limit <= 0:
             return []
+
+        owner = corpus_owner(domain)
         vector = self._embed(query, query=True)
+
+        corpus_chunks = self._search_chunks_with_vector(
+            owner, vector, limit
+        )
+        personal_chunks = self._search_chunks_with_vector(
+            user_id, vector, limit, domain
+        )
+
+        chunks = corpus_chunks + personal_chunks
+        chunks.sort(key=lambda chunk: chunk['similarity'], reverse=True)
+        return chunks[:limit]
+
+    def _search_chunks_with_vector(self, user_id, vector, limit=3, domain=None):
+        """Search using an already-generated query vector."""
         with self._connection() as connection:
             # CASE prevents pgvector from comparing legacy embeddings with incompatible dimensions.
             # Owner filtering happens in SQL; other users' chunk content never enters the application.
@@ -194,6 +255,13 @@ class PostgresRepository:
                 "AND updated_ts > CURRENT_TIMESTAMP - (%s * INTERVAL '1 second') ORDER BY created_ts, id",
                 (user_id, CONVERSATION_TTL_SECONDS),
             ).fetchall()
+
+    def delete_conversation(self, user_id: str, conversation_id: str) -> None:
+        with self._connection() as connection:
+            session_id = self._owned_conversation(connection, user_id, conversation_id)
+            # Foreign keys cascade to turns, legacy messages/citations, and
+            # sharing access. The row lock serializes deletion with turn writes.
+            connection.execute('DELETE FROM chat_session WHERE id = %s', (session_id,))
 
     @staticmethod
     def _owned_conversation(connection, user_id: str, conversation_id: str):

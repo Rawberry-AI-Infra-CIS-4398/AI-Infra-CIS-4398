@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -7,9 +8,13 @@ from fastapi.responses import JSONResponse
 
 from app.api.routes import router
 from app.config import get_settings
+from app.docs import register_docs
 from app.repository import ConversationBusy, Repository, ResourceNotFound, StorageError
 from app.services.chat_service import GenerationError
+from app.services.gemini_service import GeminiChatClient
 from app.store import InMemoryStore
+
+logger = logging.getLogger(__name__)
 
 
 # Create the FastAPI app, shared store, and routes.
@@ -24,12 +29,16 @@ def create_app(store: Repository | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        # Validate real-chat configuration before serving traffic. Construction
+        # performs no model calls and leaves explicit local mock mode available.
+        GeminiChatClient(get_settings())
         check_ready = getattr(app.state.store, "check_ready", None)
         if check_ready is not None:
             await asyncio.to_thread(check_ready)
         yield
 
-    app = FastAPI(title="RAWBerry API Starter", lifespan=lifespan)
+    app = FastAPI(title="RAWBerry API Starter", lifespan=lifespan, docs_url=None)
+    register_docs(app)
     app.state.store = store
 
     @app.exception_handler(ResourceNotFound)
@@ -46,6 +55,7 @@ def create_app(store: Repository | None = None) -> FastAPI:
 
     @app.exception_handler(StorageError)
     async def storage_exception_handler(request: Request, exc: StorageError) -> JSONResponse:
+        logger.error("Storage operation failed", exc_info=exc)
         return JSONResponse(status_code=503, content={
             "success": False,
             "error_code": "STORAGE_UNAVAILABLE",
