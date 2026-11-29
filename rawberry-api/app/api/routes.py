@@ -1,4 +1,5 @@
 import anyio
+import logging
 from typing import Annotated
 from uuid import UUID, uuid4
 
@@ -18,6 +19,7 @@ from app.user_models import (ChatDeltaEvent, ChatDomain, ChatRequest, ChatRespon
                              ConversationRequest, DocumentRecord, MessageRecord, ShareRequest, ShareResponse, SharedConversation,
                              SystemPromptRequest, SystemPromptResponse)
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 User = Annotated[str, Depends(require_user)]
 
@@ -278,6 +280,10 @@ def chat(request: ChatRequest, user_id: User, service: ChatService = Depends(get
                                            turn_id=turn['id'], delta=delta)
                     yield f'event: delta\ndata: {event.model_dump_json()}\n\n'
             except Exception:
+                logger.exception(
+                    'Chat streaming generation failed: request_id=%s conversation_id=%s turn_id=%s',
+                    request_id, request.conversation_id, turn['id'],
+                )
                 yield _format_status_event(ChatStatusEvent(request_id=request_id, status='failed',
                                                            message='The response could not be generated.'))
                 return
