@@ -2,7 +2,7 @@ from typing import Any
 
 # Recover crashed generations after five minutes; reject late completions.
 TURN_TIMEOUT_SECONDS = 300
-CONVERSATION_TTL_SECONDS = 24 * 60 * 60
+CONVERSATION_TTL_SECONDS = 7 * 24 * 60 * 60
 
 
 def describe_exchange(question: str, answer: str) -> str:

@@ -29,9 +29,15 @@ def create_app(store: Repository | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        startup_settings = get_settings()
+        startup_settings.validate_production()
+        if startup_settings.production:
+            from app.postgres_repository import PostgresRepository
+            if not isinstance(app.state.store, PostgresRepository):
+                raise RuntimeError('Production requires PostgreSQL storage; in-memory storage is not allowed.')
         # Validate real-chat configuration before serving traffic. Construction
         # performs no model calls and leaves explicit local mock mode available.
-        GeminiChatClient(get_settings())
+        GeminiChatClient(startup_settings)
         check_ready = getattr(app.state.store, "check_ready", None)
         if check_ready is not None:
             await asyncio.to_thread(check_ready)

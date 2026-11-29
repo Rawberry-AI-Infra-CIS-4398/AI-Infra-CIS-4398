@@ -28,9 +28,10 @@ Set environment variables before starting the API; `.env` files are not loaded a
 
 | Variable | Purpose |
 | --- | --- |
-| `DATABASE_URL` | PostgreSQL connection string. Without it, storage is in memory and disappears on restart; separate processes do not share data. |
+| `DATABASE_URL` | PostgreSQL connection string. Required in production. Locally, omitting it uses temporary in-memory storage that is not shared between processes. |
 | `DEVELOPER_UPLOAD_API_KEY` | Secret required for shared corpus uploads. Developer uploads are disabled if unset. |
-| `USE_MOCK_CHAT` | Defaults to `true`. Set to `false` for real Gemini answers; a missing Google Cloud project then prevents startup instead of falling back to mock chat. |
+| `USE_MOCK_CHAT` | Defaults to `true` locally. Production requires an explicit `false` (`0`, `no`, or `off` also accepted). Real chat requires a Google Cloud project. |
+| `APP_ENV` | Set to `production` to require persistent storage and real chat. Cloud Run automatically enables these checks through its `K_SERVICE` variable, regardless of `APP_ENV`. |
 | `GOOGLE_CLOUD_PROJECT` | Google Cloud project for Vertex AI. |
 | `GOOGLE_CLOUD_LOCATION` | Vertex AI location; defaults to `global`. |
 | `GEMINI_MODEL` | Chat model; defaults to `gemini-2.5-flash`. |
@@ -38,6 +39,11 @@ Set environment variables before starting the API; `.env` files are not loaded a
 PostgreSQL mode requires the supplied database schema and Vertex AI access for
 embeddings, even when chat responses are mocked. The API does not apply migrations.
 Local development uses Application Default Credentials; Cloud Run uses its service account.
+
+Production startup fails if `DATABASE_URL` is missing, mock chat is enabled or
+not explicitly disabled, or the Google Cloud project is missing. The configured
+PostgreSQL database must also pass the existing schema-readiness check. These
+checks do not make a Gemini request or verify Vertex AI permissions at startup.
 
 ## Authentication boundary and user context
 
@@ -133,7 +139,7 @@ ordered messages with role, content, turn ID, status, and timestamp.
 - `DELETE /conversations/{conversation_id}` requires the owner's `X-User-ID` header and returns **204 with no body**. Missing, expired, already deleted, or another user's conversations return 404. No JSON body is required.
 - Deletion removes saved turns, messages/citations, and sharing access; uploaded documents and response preferences remain. A pending generation cannot restore a deleted conversation.
 - The first successful exchange supplies a short description; the title remains caller-supplied.
-- Conversations expire after **24 hours of inactivity**. Reading history does not extend this period.
+- Conversations expire after **7 days of inactivity**. Reading history does not extend this period. Expired conversations are inaccessible; physical deletion requires running `python -m app.cleanup_conversations` from `rawberry-api` with `DATABASE_URL` configured. Schedule this command to remove expired conversations regularly.
 - Only one generation may run per conversation. Concurrent requests return 409; abandoned pending turns can recover after five minutes.
 - Requests are not idempotent. Check history before retrying after a network failure; disconnecting does not guarantee cancellation.
 
