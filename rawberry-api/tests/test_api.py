@@ -56,13 +56,13 @@ def test_public_endpoints_and_isolated_storage():
 
 
 @pytest.mark.parametrize('method,path,body', [
-    ('get', '/uploadedu', None), ('get', '/conversations', None),
+    ('get', '/upload?domain=education', None), ('get', '/conversations', None),
     ('get', '/me/system-prompt', None), ('put', '/me/system-prompt', {'prompt': 'hi'}),
     ('post', '/conversations', {}),
     ('post', '/chat', {'conversation_id': str(uuid4()), 'message': 'hi'}),
     ('get', '/conversations/' + str(uuid4()) + '/messages', None),
 ])
-def test_every_data_route_requires_user_context(method, path, body):
+def test_user_data_routes_require_user_context(method, path, body):
     with TestClient(create_app(store=InMemoryStore())) as client:
         assert client.request(method, path, json=body).status_code == 422
 
@@ -76,6 +76,10 @@ def test_developer_upload_does_not_require_user_context(path, corpus):
         response = client.post(path, headers={'X-Developer-Key': 'test-upload-key'}, files=[('files', ('a.txt', b'hello', 'text/plain'))])
         assert response.status_code == 201
         assert len(client.app.state.store.list_documents(corpus)) == 1
+        documents = client.get(path)
+        assert documents.status_code == 200
+        assert len(documents.json()) == 1
+        assert documents.json()[0]['user_id'] == corpus
 
 
 @pytest.mark.parametrize('path,corpus', [
@@ -98,12 +102,12 @@ def test_corpus_uploads_are_disabled_without_server_key(client, monkeypatch, pat
 
 @pytest.mark.parametrize('identifier', ['', ' ', ' alice', 'alice ', 'a b', 'a' * 129])
 def test_invalid_user_context_rejected(client, identifier):
-    assert client.get('/uploadedu', headers={'X-User-ID': identifier}).status_code == 422
+    assert client.get('/conversations', headers={'X-User-ID': identifier}).status_code == 422
 
 
 def test_duplicate_identity_rejected():
     with TestClient(create_app(store=InMemoryStore())) as client:
-        assert client.get('/uploadedu', headers=[('X-User-ID', 'alice'), ('X-User-ID', 'bob')]).status_code == 422
+        assert client.get('/conversations', headers=[('X-User-ID', 'alice'), ('X-User-ID', 'bob')]).status_code == 422
 
 
 def test_identity_is_case_sensitive_and_not_numeric(client):
@@ -119,7 +123,7 @@ def test_removed_identity_fields_and_old_contract_rejected(client):
     assert client.post('/upload', files=[('files', ('a.txt', b'hello', 'text/plain'))]).status_code == 422
     assert client.put('/me/system-prompt', json={'prompt': 'hello', 'user_id': 'bob'}).status_code == 422
     assert client.get('/users/bob/system-prompt').status_code == 404
-    assert client.get('/uploadedu?user_id=bob').status_code == 422
+    assert client.get('/conversations?user_id=bob').status_code == 422
 
 
 def exercise_isolation(store):
@@ -387,13 +391,16 @@ def test_document_upload_is_the_only_source_entry_point(client):
 
 
 
-def test_openapi_exposes_header_on_every_data_endpoint(client):
+def test_openapi_exposes_headers_for_user_data_and_developer_uploads(client):
     schema = client.app.openapi()
     for path, operations in schema['paths'].items():
         for operation in operations.values():
             if path in ('/', '/health', '/health/db'):
                 continue
             headers = [p for p in operation.get('parameters', []) if p['in'] == 'header']
+            if path in ('/uploadedu', '/uploadmedical') and operation is operations.get('get'):
+                assert headers == []
+                continue
             assert len(headers) == 1
             if path in ('/uploadedu', '/uploadmedical') and operation is operations.get('post'):
                 assert headers[0]['name'] == 'X-Developer-Key'
