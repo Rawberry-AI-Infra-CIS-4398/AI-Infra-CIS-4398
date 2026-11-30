@@ -188,8 +188,15 @@ def test_postgres_isolation_and_conversations(database_url):
 
 
 @pytest.mark.parametrize('padding,expected_turns', [(0, 10), (3000, 3)])
-def test_model_context_is_bounded_while_postgres_history_stays_complete(database_url, padding, expected_turns):
+def test_model_context_is_bounded_while_postgres_history_stays_complete(database_url, padding, expected_turns, monkeypatch):
     store = PostgresRepository(database_url)
+    monkeypatch.setattr(
+        store,
+        'search_chat_chunks',
+        MagicMock(return_value=[
+            {'text': 'Test document context', 'similarity': 0.9}
+        ]),
+    )
     app = create_app(store=store)
     model = MagicMock()
     model.stream_reply.side_effect = lambda *args, **kwargs: iter(['Recorded answer'])
@@ -212,11 +219,18 @@ def test_model_context_is_bounded_while_postgres_history_stays_complete(database
         assert ask(client, identifier, 'Current question').status_code == 200
         prompt, = model.stream_reply.call_args.args
         context, current = prompt.split('\nCurrent message:\n')
-        assert current == 'Current question'
+        assert current == (
+            'Use the following document context to answer the question: '
+            'Test document context. Question: Current question'
+        )
         assert [json.loads(line) for line in context.splitlines()[1:]] == [
             {'user': message, 'assistant': 'Recorded answer'} for message in messages[-expected_turns:]
         ]
-        assert model.stream_reply.call_args.kwargs == {'system_instruction': preference}
+        instruction = model.stream_reply.call_args.kwargs['system_instruction']
+        assert instruction.startswith(
+            'Answer factual questions using only the retrieved document context.'
+        )
+        assert instruction.endswith(preference)
         assert preference not in prompt
 
         history = client.get(f'/conversations/{identifier}/messages')
@@ -387,10 +401,12 @@ def test_no_match_does_not_inject_another_users_sources(database_url):
         identifier = client.post('/conversations', json={'domain': 'education'}).json()['id']
         response = client.post('/chat', json={'conversation_id': identifier, 'message': 'PAYROLL'})
         assert response.status_code == 200
-        assert chat_result(response)['reply'] == 'A response without source context.'
-    # Preserve the current no-match contract: generation receives the question
-    # without claiming any retrieved evidence; it is not forced to abstain.
-    llm.stream_reply.assert_called_once_with('PAYROLL', system_instruction=None)
+        assert chat_result(response)['reply'] == (
+            'There is not enough context in the seeded database '
+            'and available documents to answer this question.'
+        )
+        assert 'BOB CONFIDENTIAL PAYROLL NUMBERS' not in response.text
+    llm.stream_reply.assert_not_called()
 
 
 def test_query_embedding_failure_records_failed_turn_without_generation(database_url):
@@ -446,8 +462,8 @@ def test_postgres_sharing_is_read_only_revocable_and_expires(database_url):
         assert connection.execute("SELECT count(*) FROM chat_session_access WHERE user_id = 'bob'").fetchone()[0] == 1
 
     with psycopg.connect(database_url) as connection:
-        connection.execute("UPDATE chat_session SET updated_ts = CURRENT_TIMESTAMP - INTERVAL '25 hours' "
-                           "WHERE public_id = %s", (identifier,))
+        connection.execute("UPDATE chat_session SET updated_ts = CURRENT_TIMESTAMP - INTERVAL '7 days 1 hour' "
+                                "WHERE public_id = %s", (identifier,))
     assert store.list_shared_conversations('bob') == []
     with pytest.raises(ResourceNotFound):
         store.get_shared_conversation('bob', identifier)

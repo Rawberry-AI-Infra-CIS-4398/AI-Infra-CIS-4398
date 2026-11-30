@@ -74,8 +74,18 @@ def test_user_uploads_are_private_and_domain_scoped():
             headers = {"X-User-ID": user}
             identifier = client.post("/conversations", headers=headers, json={"domain": domain}).json()["id"]
             body = {"conversation_id": identifier, "message": "gamma"}
-            assert client.post("/chat", headers=headers, json=body).status_code == 200
-            assert ("alice-medical-upload" in llm.stream_reply.call_args.args[0]) is visible
+            llm.reset_mock()
+            response = client.post("/chat", headers=headers, json=body)
+            assert response.status_code == 200
+            if visible:
+                llm.stream_reply.assert_called_once()
+                assert "alice-medical-upload" in llm.stream_reply.call_args.args[0]
+            else:
+                llm.stream_reply.assert_not_called()
+                assert (
+                    "There is not enough context in the seeded database "
+                    "and available documents to answer this question."
+                ) in response.text
 
 
 def test_uploads_disabled_without_key(monkeypatch):

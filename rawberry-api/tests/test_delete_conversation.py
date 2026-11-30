@@ -87,7 +87,7 @@ def test_expired_conversation_is_not_found(monkeypatch):
     store = InMemoryStore()
     identifier = store.create_conversation('alice', 'Expired')['id']
     now = store._now()
-    monkeypatch.setattr(store, '_now', lambda: now + timedelta(hours=25))
+    monkeypatch.setattr(store, '_now', lambda: now + timedelta(days=7, hours=1))
     with TestClient(create_app(store=store)) as client:
         assert client.delete(f'/conversations/{identifier}', headers={'X-User-ID': 'alice'}).status_code == 404
 
