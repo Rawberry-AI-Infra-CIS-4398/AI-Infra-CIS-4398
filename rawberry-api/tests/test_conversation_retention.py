@@ -12,9 +12,9 @@ from app.store import InMemoryStore
 
 
 @pytest.mark.parametrize('age,expired', [
-    (timedelta(hours=24) - timedelta(microseconds=1), False),
-    (timedelta(hours=24), True),
-    (timedelta(hours=25), True),
+    (timedelta(days=7) - timedelta(microseconds=1), False),
+    (timedelta(days=7), True),
+    (timedelta(days=7, hours=1), True),
 ])
 def test_expiration_boundary_and_api_enforcement(monkeypatch, age, expired):
     store = InMemoryStore()
@@ -52,7 +52,7 @@ def test_activity_extends_ttl_and_cleanup_preserves_other_data(monkeypatch):
     other = store.create_conversation('bob', 'Old too')['id']
     store.set_system_prompt('alice', 'Be concise')
     store.save_documents('alice', [({'id': 'document', 'embedding_status': 'pending'}, b'alpha', [])])
-    clock[0] += timedelta(hours=23)
+    clock[0] += timedelta(days=6, hours=23)
     turn = store.start_turn('alice', active, 'Question')
     clock[0] += timedelta(minutes=1)
     store.finish_turn('alice', active, turn['id'], 'Answer')
@@ -66,7 +66,7 @@ def test_activity_extends_ttl_and_cleanup_preserves_other_data(monkeypatch):
     assert store.get_document_content('alice', 'document') == b'alpha'
     assert store.get_system_prompt('alice') == 'Be concise'
     # Finishing the turn also extends the window.
-    clock[0] = datetime(2026, 1, 2, 23, tzinfo=timezone.utc)
+    clock[0] = datetime(2026, 1, 14, 23, tzinfo=timezone.utc)
     assert store.list_conversations('alice')
     clock[0] += timedelta(minutes=1)
     with pytest.raises(ResourceNotFound):
@@ -79,7 +79,7 @@ def test_cleanup_protects_recent_pending_turn_but_not_abandoned_turn(monkeypatch
     monkeypatch.setattr(store, '_now', lambda: now)
     identifier = store.create_conversation('alice', 'Pending')['id']
     store.start_turn('alice', identifier, 'Question')
-    store._conversations[identifier]['updated_at'] = now - timedelta(days=1)
+    store._conversations[identifier]['updated_at'] = now - timedelta(days=7)
     assert store.purge_expired_conversations() == 0
     monkeypatch.setattr(store, '_now', lambda: now + timedelta(minutes=5))
     assert store.purge_expired_conversations() == 1

@@ -31,8 +31,15 @@ def sse_events(text):
 
 
 @pytest.fixture
-def setup():
+def setup(monkeypatch):
     store = InMemoryStore()
+    monkeypatch.setattr(
+        store,
+        'search_chat_chunks',
+        MagicMock(return_value=[
+            {'text': 'Test document context.', 'similarity': 0.9}
+        ]),
+    )
     llm = MagicMock()
     llm.stream_reply.side_effect = lambda *args, **kwargs: iter(['Hello', ' world', '!\n'])
     llm.generate_reply.return_value = 'Status answer'
@@ -143,7 +150,9 @@ def test_stream_uses_domain_history_and_separate_preferences(setup, monkeypatch)
     prompt = llm.stream_reply.call_args.args[0]
     assert all(text in prompt for text in ['Prior question', 'Prior answer', 'Education context', 'hello'])
     assert 'Be concise' not in prompt
-    assert llm.stream_reply.call_args.kwargs == {'system_instruction': 'Be concise'}
+    instruction = llm.stream_reply.call_args.kwargs['system_instruction']
+    assert 'Answer factual questions using only the retrieved document context.' in instruction
+    assert instruction.endswith('Be concise')
 
 
 def test_closing_service_stream_marks_turn_failed_and_closes_provider(setup):

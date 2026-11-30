@@ -108,20 +108,37 @@ def test_gemini_client_uses_real_client_when_enabled(monkeypatch, instruction):
     )
 
 
-def test_chat_service_uses_mock_client_by_default():
+def test_chat_service_uses_mock_client_by_default(monkeypatch):
     settings = Settings(google_cloud_project=None, use_mock_chat=True)
     store = InMemoryStore()
+    monkeypatch.setattr(
+        store,
+        'search_chat_chunks',
+        MagicMock(return_value=[
+            {'text': 'Test document context', 'similarity': 0.9}
+        ]),
+    )
 
     service = ChatService(store, settings=settings)
     conversation = store.create_conversation("alice", "Test")
     response = service.generate_reply("alice", ChatRequest(conversation_id=conversation["id"], message="hello")).reply
 
-    assert response == "You said: hello"
+    assert response == (
+        'Use the following document context to answer the question: '
+        'Test document context. Question: hello'
+    )
     assert isinstance(service.llm_client, MockChatClient)
 
 
-def test_chat_service_uses_gemini_when_available():
+def test_chat_service_uses_gemini_when_available(monkeypatch):
     store = InMemoryStore()
+    monkeypatch.setattr(
+        store,
+        'search_chat_chunks',
+        MagicMock(return_value=[
+            {'text': 'Test document context.', 'similarity': 0.9}
+        ]),
+    )
     fake_llm = MagicMock()
     fake_llm.generate_reply.return_value = "hello from gemini"
 
@@ -130,3 +147,4 @@ def test_chat_service_uses_gemini_when_available():
     response = service.generate_reply("alice", ChatRequest(conversation_id=conversation["id"], message="hello")).reply
 
     assert response == "hello from gemini"
+    fake_llm.generate_reply.assert_called_once()

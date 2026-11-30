@@ -10,8 +10,18 @@ from app.services.chat_service import ChatService
 from app.store import InMemoryStore
 
 
-def test_description_appears_after_first_success_and_stays_stable():
+def test_description_appears_after_first_success_and_stays_stable(monkeypatch):
     store = InMemoryStore()
+    monkeypatch.setattr(
+        store,
+        'search_chat_chunks',
+        MagicMock(return_value=[
+            {
+                'text': 'Solar panels convert sunlight into electricity.',
+                'similarity': 0.9,
+            }
+        ]),
+    )
     llm = MagicMock()
     answer = ['Solar panels convert sunlight into electricity.']
     llm.stream_reply.side_effect = lambda *args, **kwargs: iter(answer)
