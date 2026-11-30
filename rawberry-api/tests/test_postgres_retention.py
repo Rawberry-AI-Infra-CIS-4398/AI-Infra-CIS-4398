@@ -10,8 +10,8 @@ from test_postgres_integration import database_url  # noqa: F401
 
 def expire(database_url, identifier):
     with psycopg.connect(database_url) as connection:
-        connection.execute("UPDATE chat_session SET updated_ts = CURRENT_TIMESTAMP - INTERVAL '25 hours' "
-                           "WHERE public_id = %s", (identifier,))
+        connection.execute("UPDATE chat_session SET updated_ts = CURRENT_TIMESTAMP - INTERVAL '7 days 1 hour' "
+                                "WHERE public_id = %s", (identifier,))
 
 
 def test_postgres_expiration_and_cleanup_of_related_rows(database_url):
