@@ -124,7 +124,10 @@ def test_stream_uses_domain_history_and_separate_preferences(setup, monkeypatch)
     first = store.start_turn('alice', body['conversation_id'], 'Prior question')
     store.finish_turn('alice', body['conversation_id'], first['id'], 'Prior answer')
     store.set_system_prompt('alice', 'Be concise')
-    search = MagicMock(return_value=[{'text': 'Education context', 'similarity': 0.9}])
+    search = MagicMock(return_value=[{
+        'document_id': 'education-doc', 'filename': 'education.txt', 'chunk_index': 0,
+        'page_number': None, 'text': 'Education context', 'similarity': 0.9,
+    }])
     monkeypatch.setattr(store, 'search_chunks', search)
     client.post('/chat', json=body)
     assert search.call_count == 2

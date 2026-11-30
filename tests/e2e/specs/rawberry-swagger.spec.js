@@ -116,6 +116,7 @@ test('Swagger shows retrieval match and citations in answers and saved history',
   const text = `Registry marker ${user} is PINE-724.`;
   await page.goto('/docs');
   const uploaded = await execute(page, 'POST', '/uploadedu', {
+    status: 201,
     files: [{ name: `${user}.txt`, mimeType: 'text/plain', buffer: Buffer.from(text) }],
   });
   const { id } = await execute(page, 'POST', '/conversations', {

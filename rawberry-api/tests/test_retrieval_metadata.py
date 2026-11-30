@@ -12,7 +12,7 @@ from app.main import create_app
 from app.postgres_repository import PostgresRepository
 from app.services.chat_service import ChatService
 from app.store import InMemoryStore
-from test_api import ask, conversation
+from test_api import ask, chat_result, conversation
 from test_postgres_integration import database_url  # noqa: F401
 from pdf_samples import make_pdf
 
@@ -26,11 +26,7 @@ def store(request):
 
 def payload(response, stream):
     assert response.status_code == 200
-    if stream:
-        events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith('data: ')]
-        assert events[-1]['status'] == 'completed'
-        return events[-1]['response']
-    return response.json()
+    return chat_result(response)
 
 
 @pytest.mark.parametrize('stream', [False, True])
@@ -41,13 +37,13 @@ def test_citations_and_match_survive_history_sharing_and_restart(store, stream):
             ('files', ('lesson.pdf', make_pdf('unrelated introduction', 'zebra migration patterns'), 'application/pdf')),
             ('files', ('lesson.txt', b'zebra migration', 'text/plain')),
         ])
-        assert uploaded.status_code == 200
+        assert uploaded.status_code == 201
         docs = {doc['filename']: doc['document_id'] for doc in uploaded.json()}
         # A matching document from the other corpus must never be cited.
         client.post('/uploadmedical', headers={'X-Developer-Key': 'test-upload-key'}, files=[
             ('files', ('private.txt', b'zebra migration patterns', 'text/plain'))])
         identifier = conversation(client)
-        answer = payload(ask(client, identifier, 'zebra migration patterns', stream=stream), stream)
+        answer = payload(ask(client, identifier, 'zebra migration patterns'), stream)
         assert answer['retrieval_match_percent'] == 100
         assert answer['sources'][0] == {
             'document_id': docs['lesson.pdf'], 'filename': 'lesson.pdf', 'page_number': 2,
@@ -64,7 +60,7 @@ def test_citations_and_match_survive_history_sharing_and_restart(store, stream):
             else:
                 assert message['sources'] == [] and message['retrieval_match_percent'] is None
         # No new matches: history must not be presented as freshly retrieved evidence.
-        followup = payload(ask(client, identifier, 'qxvplkj', stream=stream), stream)
+        followup = payload(ask(client, identifier, 'qxvplkj'), stream)
         assert followup['retrieval_match_percent'] is None and followup['sources'] == []
 
     restarted = PostgresRepository(store._database_url) if isinstance(store, PostgresRepository) else store
@@ -79,16 +75,17 @@ def test_citations_and_match_survive_history_sharing_and_restart(store, stream):
 
 def test_percentage_uses_best_passage_and_retains_all_supplied_sources():
     store = InMemoryStore()
-    store.search_chunks = MagicMock(return_value=[
+    store.search_chunks = MagicMock(side_effect=[[], [
         dict(document_id='doc', filename='same.txt', chunk_index=0, page_number=None, text='first', similarity=0.734),
         dict(document_id='doc', filename='same.txt', chunk_index=1, page_number=None, text='second', similarity=0.2),
-    ])
+    ]])
     llm = MagicMock()
     llm.generate_reply.return_value = 'Answer'
+    llm.stream_reply.side_effect = lambda message, **kwargs: iter([llm.generate_reply(message, **kwargs)])
     app = create_app(store=store)
     app.dependency_overrides[get_chat_service] = lambda: ChatService(store, llm_client=llm)
     with TestClient(app, headers={'X-User-ID': 'alice'}) as client:
-        response = ask(client, conversation(client)).json()
+        response = payload(ask(client, conversation(client)), stream=False)
     assert response['retrieval_match_percent'] == 73
     assert [s['excerpt'] for s in response['sources']] == ['first', 'second']
     assert all(source['excerpt'] in llm.generate_reply.call_args.args[0] for source in response['sources'])
@@ -122,9 +119,9 @@ def test_citation_lines_refer_to_extracted_source_before_cleaning(
     with TestClient(create_app(store=store), headers={'X-User-ID': 'alice'}) as client:
         uploaded = client.post('/uploadedu', headers={'X-Developer-Key': 'test-upload-key'},
                                files=[('files', (name, raw, 'application/octet-stream'))])
-        assert uploaded.status_code == 200
+        assert uploaded.status_code == 201
         identifier = conversation(client)
-        source = ask(client, identifier, 'zebra migration patterns').json()['sources'][0]
+        source = payload(ask(client, identifier, 'zebra migration patterns'), stream=False)['sources'][0]
         assert source['document_id'] == uploaded.json()[0]['document_id']
         assert source['page_number'] == expected_page
         assert source['source_start_line'] == first_line
@@ -145,7 +142,7 @@ def test_legacy_document_returns_null_line_ranges(store):
         dict(document_id=identifier, chunk_index=0, page_number=None, text='zebra', status='pending'),
     ])])
     with TestClient(create_app(store=store), headers={'X-User-ID': 'alice'}) as client:
-        source = ask(client, conversation(client), 'zebra').json()['sources'][0]
+        source = payload(ask(client, conversation(client), 'zebra'), stream=False)['sources'][0]
     assert source['excerpt'] == 'zebra'
     assert source['source_start_line'] is None and source['source_end_line'] is None
 
@@ -154,6 +151,7 @@ def test_legacy_document_returns_null_line_ranges(store):
 def test_uploaded_filename_and_pdf_position_reach_model_despite_embedded_labels(store, stream):
     llm = MagicMock()
     llm.generate_reply.return_value = 'Cornwallis sent a deputy.'
+    llm.stream_reply.side_effect = lambda message, **kwargs: iter([llm.generate_reply(message, **kwargs)])
     app = create_app(store=store)
     app.dependency_overrides[get_chat_service] = lambda: ChatService(store, llm_client=llm)
     with TestClient(app, headers={'X-User-ID': 'alice'}) as client:
@@ -161,8 +159,8 @@ def test_uploaded_filename_and_pdf_position_reach_model_despite_embedded_labels(
             ('files', ('Ch. 5 Brinkley 14.pdf', make_pdf(
                 'Cornwallis sent a deputy. bri38559_ch05_130-161.indd Page 130'), 'application/pdf')),
         ])
-        assert uploaded.status_code == 200
-        answer = payload(ask(client, conversation(client), 'Cornwallis deputy', stream=stream), stream)
+        assert uploaded.status_code == 201
+        answer = payload(ask(client, conversation(client), 'Cornwallis deputy'), stream)
     source = answer['sources'][0]
     assert source['filename'] == 'Ch. 5 Brinkley 14.pdf'
     assert source['page_number'] == 1
