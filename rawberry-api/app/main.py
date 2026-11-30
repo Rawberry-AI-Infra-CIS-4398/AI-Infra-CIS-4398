@@ -8,8 +8,10 @@ from fastapi.responses import JSONResponse
 
 from app.api.routes import router
 from app.config import get_settings
+from app.docs import register_docs
 from app.repository import ConversationBusy, Repository, ResourceNotFound, StorageError
 from app.services.chat_service import GenerationError
+from app.services.gemini_service import GeminiChatClient
 from app.store import InMemoryStore
 
 logger = logging.getLogger(__name__)
@@ -27,12 +29,22 @@ def create_app(store: Repository | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        startup_settings = get_settings()
+        startup_settings.validate_production()
+        if startup_settings.production:
+            from app.postgres_repository import PostgresRepository
+            if not isinstance(app.state.store, PostgresRepository):
+                raise RuntimeError('Production requires PostgreSQL storage; in-memory storage is not allowed.')
+        # Validate real-chat configuration before serving traffic. Construction
+        # performs no model calls and leaves explicit local mock mode available.
+        GeminiChatClient(startup_settings)
         check_ready = getattr(app.state.store, "check_ready", None)
         if check_ready is not None:
             await asyncio.to_thread(check_ready)
         yield
 
-    app = FastAPI(title="RAWBerry API Starter", lifespan=lifespan)
+    app = FastAPI(title="RAWBerry API Starter", lifespan=lifespan, docs_url=None)
+    register_docs(app)
     app.state.store = store
 
     @app.exception_handler(ResourceNotFound)

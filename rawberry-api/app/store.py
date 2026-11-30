@@ -8,6 +8,7 @@ from uuid import uuid4
 from app.conversation import CONVERSATION_TTL_SECONDS, TURN_TIMEOUT_SECONDS, describe_exchange, messages_from_turns
 from app.repository import ConversationBusy, ResourceNotFound
 from app.retrieval.chunk_search import search_owned_chunks, source_line_range
+from app.corpora import corpus_owner
 
 
 class InMemoryStore:
@@ -50,16 +51,37 @@ class InMemoryStore:
             document_ids = {d['id'] for d in self.list_documents(user_id)}
             return deepcopy([c for c in self._chunks if c['document_id'] in document_ids])
 
-    def search_chunks(self, user_id: str, query: str, limit: int = 3, domain: str | None = None) -> list[dict[str, Any]]:
-        with self._lock:
-            documents = {doc['id']: doc for doc in self.list_documents(user_id)}
-            chunks = [{**chunk, 'filename': documents[chunk['document_id']]['filename']}
-                      for chunk in self.list_chunks(user_id)]
-        if domain is not None:
-            chunks = [c for c in chunks if (documents[c['document_id']].get('metadata') or {}).get('domain') == domain]
-        matches = search_owned_chunks(user_id, chunks, query, limit)
-        return [{**chunk, **source_line_range(chunk, documents[chunk['document_id']].get('metadata', {}))}
-                for chunk in matches]
+    def search_chat_chunks(self, user_id, query, domain, limit=3):
+        """Search shared and personal chunks together."""
+        if not user_id or not query.strip() or limit <= 0:
+            return []
+
+        corpus_chunks = self.list_chunks(corpus_owner(domain))
+
+        documents = self.list_documents(user_id, domain)
+        document_ids = {document['id'] for document in documents}
+        personal_chunks = [
+            chunk for chunk in self.list_chunks(user_id)
+            if chunk['document_id'] in document_ids
+        ]
+
+        source_documents = {
+            document['id']: document
+            for document in self.list_documents(corpus_owner(domain)) + documents
+        }
+        enriched_chunks = [
+            {
+                **chunk,
+                'filename': source_documents[chunk['document_id']]['filename'],
+                **source_line_range(chunk, source_documents[chunk['document_id']].get('metadata') or {}),
+            }
+            for chunk in corpus_chunks + personal_chunks
+        ]
+        matches = search_owned_chunks(
+            user_id, enriched_chunks, query, limit
+        )
+        matches.sort(key=lambda chunk: chunk['similarity'], reverse=True)
+        return matches[:limit]
 
     def get_system_prompt(self, user_id: str) -> str:
         with self._lock:

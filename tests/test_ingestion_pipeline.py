@@ -76,7 +76,9 @@ def test_ingest_document_saves_one_upload_shaped_batch():
     store = RecordingStore()
 
     document_id = ingestion_pipeline.ingest_document(
-        store, "alice", path, raw_bytes, ingestion_pipeline.extract_pages(".txt", raw_bytes))
+        store, "corpus:education", path, raw_bytes,
+        ingestion_pipeline.extract_pages(".txt", raw_bytes)
+    )
 
     (document, content, chunks), = store.batches[0]
     assert len(store.batches) == 1
@@ -87,9 +89,10 @@ def test_ingest_document_saves_one_upload_shaped_batch():
     assert set(chunks[0]) == {"document_id", "chunk_index", "page_number", "text", "status"}
     assert all(c["page_number"] is None for c in chunks)
     assert store.list_documents("bob") == []
-    assert store.search_chunks(
+    assert store.search_chat_chunks(
         "alice",
-        Path(path).read_text(encoding="utf-8").split()[0]
+        Path(path).read_text(encoding="utf-8").split()[0],
+        "education",
     )
 
 

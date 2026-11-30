@@ -1,6 +1,6 @@
 BEGIN;
 
--- Preserve the original retrieval snapshot; old turns have no recorded evidence.
+-- Old turns have no recorded retrieval evidence.
 ALTER TABLE chat_turn
     ADD COLUMN IF NOT EXISTS retrieval_match_percent INTEGER
         CHECK (retrieval_match_percent BETWEEN 0 AND 100),

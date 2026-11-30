@@ -10,6 +10,18 @@ class Settings:
     google_cloud_location: str = "global"
     use_mock_chat: bool = True
     database_url: str | None = None
+    production: bool = False
+
+    def validate_production(self) -> None:
+        """Reject development fallbacks before a production server accepts traffic."""
+        if not self.production:
+            return
+        if not self.database_url:
+            raise RuntimeError('Production requires DATABASE_URL; in-memory storage is not allowed.')
+        if self.use_mock_chat:
+            raise RuntimeError('Production requires explicit USE_MOCK_CHAT=false; mock chat is not allowed.')
+        if not self.google_cloud_project or not self.google_cloud_project.strip():
+            raise RuntimeError('Production requires GOOGLE_CLOUD_PROJECT (or GCLOUD_PROJECT / GOOGLE_CLOUD_PROJECT_ID).')
 
     @classmethod
     # Read application settings from environment variables.
@@ -29,6 +41,8 @@ class Settings:
             google_cloud_location=os.getenv("GOOGLE_CLOUD_LOCATION", "global"),
             use_mock_chat=use_mock_chat,
             database_url=os.getenv("DATABASE_URL", "").strip() or None,
+            production=bool(os.getenv('K_SERVICE', '').strip()) or
+                       os.getenv('APP_ENV', '').strip().lower() == 'production',
         )
 
 

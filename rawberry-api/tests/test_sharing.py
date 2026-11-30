@@ -5,6 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import create_app
+from app.conversation import CONVERSATION_TTL_SECONDS
 from app.store import InMemoryStore
 from test_api import ask, conversation
 
@@ -101,7 +102,7 @@ def test_expired_and_purged_conversations_are_no_longer_shared(monkeypatch):
     with TestClient(create_app(store=store), headers={'X-User-ID': 'alice'}) as client:
         identifier = conversation(client)
         share(client, identifier, ['bob'])
-        monkeypatch.setattr(store, '_now', lambda: started + timedelta(hours=25))
+        monkeypatch.setattr(store, '_now', lambda: started + timedelta(seconds=CONVERSATION_TTL_SECONDS + 1))
         assert shared(client, identifier).status_code == 404
         assert client.get('/shared', headers={'X-User-ID': 'bob'}).json() == []
         assert store.purge_expired_conversations() == 1

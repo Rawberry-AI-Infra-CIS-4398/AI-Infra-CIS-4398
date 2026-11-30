@@ -12,6 +12,7 @@ from starlette.requests import ClientDisconnect
 
 from app.api.routes import get_chat_service
 from app.config import Settings
+from app.conversation import CONVERSATION_TTL_SECONDS
 from app.main import create_app
 from app.repository import StorageError
 from app.services.chat_service import ChatService
@@ -78,7 +79,7 @@ def test_only_chat_is_exposed(setup):
 
 
 @pytest.mark.parametrize('failure', ['provider', 'empty', 'retrieval', 'persistence'])
-def test_stream_failure_does_not_save_a_partial_answer(setup, monkeypatch, failure):
+def test_stream_failure_does_not_save_a_partial_answer(setup, monkeypatch, caplog, failure):
     store, llm, _, client, body = setup
     def broken_stream(*args, **kwargs):
         yield 'Partial'
@@ -88,18 +89,29 @@ def test_stream_failure_does_not_save_a_partial_answer(setup, monkeypatch, failu
     elif failure == 'empty':
         llm.stream_reply.side_effect = lambda *args, **kwargs: iter([])
     elif failure == 'retrieval':
-        monkeypatch.setattr(store, 'search_chunks', MagicMock(side_effect=StorageError('private provider details')))
+        monkeypatch.setattr(store, 'search_chat_chunks', MagicMock(side_effect=StorageError('private provider details')))
     else:
         finish = store.finish_turn
-        def fail_completion(user, identifier, turn, reply):
+        def fail_completion(user, identifier, turn, reply, **metadata):
             if reply is not None:
                 raise StorageError('private provider details')
-            return finish(user, identifier, turn, reply)
+            return finish(user, identifier, turn, reply, **metadata)
         monkeypatch.setattr(store, 'finish_turn', fail_completion)
     response = client.post('/chat', json=body)
     events = sse_events(response.text)
     assert response.status_code == 200
     assert events[-1][1]['status'] == 'failed'
+    records = [record for record in caplog.records if record.name == 'app.api.routes'
+               and record.getMessage().startswith('Chat streaming generation failed:')]
+    assert len(records) == 1
+    record = records[0]
+    assert record.levelname == 'ERROR'
+    assert record.exc_info is not None
+    assert events[-1][1]['request_id'] in record.getMessage()
+    assert body['conversation_id'] in record.getMessage()
+    assert store.list_messages('alice', body['conversation_id'])[0]['turn_id'] in record.getMessage()
+    if failure != 'empty':
+        assert 'private provider details' in caplog.text
     assert 'private provider details' not in response.text
     assert not any(event.get('status') == 'completed' for _, event in events)
     messages = store.list_messages('alice', body['conversation_id'])
@@ -115,7 +127,7 @@ def test_stream_preflight_checks(setup, monkeypatch):
     store.start_turn('alice', body['conversation_id'], 'pending')
     assert client.post(path, json=body).status_code == 409
     now = store._now()
-    monkeypatch.setattr(store, '_now', lambda: now + timedelta(hours=25))
+    monkeypatch.setattr(store, '_now', lambda: now + timedelta(seconds=CONVERSATION_TTL_SECONDS + 1))
     assert client.post(path, json=body).status_code == 404
 
 
@@ -128,11 +140,9 @@ def test_stream_uses_domain_history_and_separate_preferences(setup, monkeypatch)
         'document_id': 'education-doc', 'filename': 'education.txt', 'chunk_index': 0,
         'page_number': None, 'text': 'Education context', 'similarity': 0.9,
     }])
-    monkeypatch.setattr(store, 'search_chunks', search)
+    monkeypatch.setattr(store, 'search_chat_chunks', search)
     client.post('/chat', json=body)
-    assert search.call_count == 2
-    search.assert_any_call('corpus:education', 'hello', limit=3)
-    search.assert_any_call('alice', 'hello', limit=3, domain='education')
+    search.assert_called_once_with('alice', 'hello', 'education', limit=3)
     prompt = llm.stream_reply.call_args.args[0]
     assert all(text in prompt for text in ['Prior question', 'Prior answer', 'Education context', 'hello'])
     assert 'Be concise' not in prompt

@@ -75,10 +75,10 @@ def test_citations_and_match_survive_history_sharing_and_restart(store, stream):
 
 def test_percentage_uses_best_passage_and_retains_all_supplied_sources():
     store = InMemoryStore()
-    store.search_chunks = MagicMock(side_effect=[[], [
+    store.search_chat_chunks = MagicMock(return_value=[
         dict(document_id='doc', filename='same.txt', chunk_index=0, page_number=None, text='first', similarity=0.734),
         dict(document_id='doc', filename='same.txt', chunk_index=1, page_number=None, text='second', similarity=0.2),
-    ]])
+    ])
     llm = MagicMock()
     llm.generate_reply.return_value = 'Answer'
     llm.stream_reply.side_effect = lambda message, **kwargs: iter([llm.generate_reply(message, **kwargs)])
@@ -96,7 +96,7 @@ def test_forward_migration_preserves_old_turns_and_is_repeatable(database_url):
     identifier = repository.create_conversation('alice', 'Legacy')['id']
     turn = repository.start_turn('alice', identifier, 'Question')
     repository.finish_turn('alice', identifier, turn['id'], 'Existing answer')
-    migration = Path(__file__).resolve().parents[2] / 'rawberry-db/migrations/002_retrieval_metadata.sql'
+    migration = Path(__file__).resolve().parents[2] / 'rawberry-db/migrations/retrieval_metadata_002.sql'
     with psycopg.connect(database_url, autocommit=True) as connection:
         connection.execute('ALTER TABLE chat_turn DROP COLUMN retrieval_match_percent, DROP COLUMN sources')
         connection.execute("DELETE FROM schema_migration WHERE version = 'retrieval_metadata_002'")

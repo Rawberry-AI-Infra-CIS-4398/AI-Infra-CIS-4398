@@ -24,7 +24,7 @@ def test_shared_corpora_and_private_conversations(monkeypatch):
             assert client.post(path, files=files, headers={"X-User-ID": "alice"}).status_code == 403
             assert client.post(path, files=files, headers={"X-Developer-Key": "bad"}).status_code == 403
             assert client.post(path, files=files, headers={"X-Developer-Key": "dev-secret"}).status_code == 201
-            assert client.get(path).status_code == 422
+            assert client.get(path).status_code == 200
             for user in ["alice", "bob"]:
                 assert len(client.get(path, headers={"X-User-ID": user}).json()) == 1
         for domain in ["medical", "education"]:

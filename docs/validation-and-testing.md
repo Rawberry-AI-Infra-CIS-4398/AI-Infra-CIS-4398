@@ -128,7 +128,7 @@ schema and start the local API with deterministic chat and embeddings:
 docker exec -i rawberry-validation-pg16 psql -U postgres -d rawberry_test \
   -v ON_ERROR_STOP=1 < rawberry-db/init/schema.sql
 docker exec -i rawberry-validation-pg16 psql -U postgres -d rawberry_test \
-  -v ON_ERROR_STOP=1 < rawberry-db/migrations/002_retrieval_metadata.sql
+  -v ON_ERROR_STOP=1 < rawberry-db/migrations/retrieval_metadata_002.sql
 env -u DATABASE_URL PYTHONPATH=rawberry-api DEVELOPER_UPLOAD_API_KEY=test-upload-key \
   TEST_DATABASE_URL=postgresql://postgres:contract-local-only@127.0.0.1:55432/rawberry_test \
   python -B tests/e2e/serve_demo.py

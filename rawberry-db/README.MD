@@ -16,7 +16,7 @@ Install pgvector, set `DATABASE_URL`, and run from the repository root:
 
 ```powershell
 psql "$env:DATABASE_URL" -v ON_ERROR_STOP=1 -f rawberry-db/init/schema.sql
-psql "$env:DATABASE_URL" -v ON_ERROR_STOP=1 -f rawberry-db/migrations/002_retrieval_metadata.sql
+psql "$env:DATABASE_URL" -v ON_ERROR_STOP=1 -f rawberry-db/migrations/retrieval_metadata_002.sql
 ```
 
 Alternatively, `python init_db.py` runs `schema.sql` against the Cloud SQL instance
@@ -26,7 +26,7 @@ configured in `.env`; then apply the numbered migration above.
 
 `schema.sql` records `baseline_001` in the `schema_migration` table. In PostgreSQL
 mode, the API requires both `baseline_001` and `retrieval_metadata_002` at startup.
-Apply `migrations/002_retrieval_metadata.sql` to existing and fresh databases before
+Apply `migrations/retrieval_metadata_002.sql` to existing and fresh databases before
 deploying the updated API. It adds a nullable percentage and a JSONB source snapshot
 to each chat turn. Existing rows retain their answers and receive null/empty metadata.
 The migration is transactional and safe to rerun. For rollback, roll back the API
