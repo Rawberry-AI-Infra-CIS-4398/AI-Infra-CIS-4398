@@ -16,8 +16,8 @@ from app.services.chat_service import ChatService
 from app.services.document_service import DocumentService
 from app.user_context import require_user
 from app.user_models import (ChatDeltaEvent, ChatDomain, ChatRequest, ChatResponse, ChatStatusEvent, ConversationRecord,
-                             ConversationRequest, DocumentRecord, MessageRecord, ShareRequest, ShareResponse, SharedConversation,
-                             SystemPromptRequest, SystemPromptResponse)
+                             ConversationRequest, ConversationTimeline, DocumentRecord, MessageRecord, ShareRequest,
+                             ShareResponse, SharedConversation, SystemPromptRequest, SystemPromptResponse)
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -212,6 +212,27 @@ def list_messages(conversation_id: UUID, user_id: User, store: Repository = Depe
     Requires the owner's X-User-ID. Recipients read shared messages through GET /shared/{conversation_id}.
     """
     return store.list_messages(user_id, str(conversation_id))
+
+@router.get('/conversations/{conversation_id}/timeline', response_model=ConversationTimeline,
+            responses={404: {'description': 'Conversation missing, expired, or not owned by this user'}})
+def get_timeline(conversation_id: UUID, user_id: User, store: Repository = Depends(get_store)):
+    """Show a start-to-end timeline of an owned conversation (FR-08).
+
+    Requires the owner's X-User-ID. Returns the conversation summary and its key
+    moments in order: creation, then each turn with short prompt/reply previews.
+    Recipients read shared timelines through GET /shared/{conversation_id}/timeline.
+    """
+    return store.get_conversation_timeline(user_id, str(conversation_id))
+
+
+@router.get('/shared/{conversation_id}/timeline', response_model=ConversationTimeline,
+            responses={404: {'description': 'Conversation missing, expired, or not shared with this user'}})
+def get_shared_timeline(conversation_id: UUID, user_id: User, store: Repository = Depends(get_store)):
+    """Show the timeline of a conversation shared with the current user (FR-08).
+
+    Requires the recipient's X-User-ID and an active sharing grant. Access is read-only.
+    """
+    return store.get_shared_timeline(user_id, str(conversation_id))
 
 
 @router.put('/conversations/{conversation_id}/shares', response_model=ShareResponse)

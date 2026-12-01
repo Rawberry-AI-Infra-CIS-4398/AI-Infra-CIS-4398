@@ -194,3 +194,29 @@ class InMemoryStore:
             conversation = self._shared_conversation(user_id, conversation_id)
             return {'conversation': deepcopy(conversation),
                     'messages': messages_from_turns(deepcopy(self._turns[conversation_id]))}
+    
+    def _build_timeline(self, conversation_id: str, conversation: dict[str, Any]) -> dict[str, Any]:
+        events = [{'type': 'session_created', 'occurred_at': conversation['created_at']}]
+        # Ordinals start at 1, matching chat_turn.ordinal in PostgreSQL.
+        for ordinal, turn in enumerate(self._turns[conversation_id], start=1):
+            events.append({
+                'type': 'turn',
+                'occurred_at': turn['created_at'],
+                'turn_id': turn['id'],
+                'ordinal': ordinal,
+                'status': turn['status'],
+                'prompt_preview': turn['prompt'][:200],
+                'reply_preview': turn['reply'][:300] if turn['reply'] is not None else None,
+                'completed_at': turn['completed_at'],
+            })
+        return deepcopy({**conversation, 'events': events})
+
+    def get_conversation_timeline(self, user_id: str, conversation_id: str) -> dict[str, Any]:
+        with self._lock:
+            conversation = self._owned_conversation(user_id, conversation_id)
+            return self._build_timeline(conversation_id, conversation)
+
+    def get_shared_timeline(self, user_id: str, conversation_id: str) -> dict[str, Any]:
+        with self._lock:
+            conversation = self._shared_conversation(user_id, conversation_id)
+            return self._build_timeline(conversation_id, conversation)
