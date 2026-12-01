@@ -26,6 +26,12 @@ def messages_from_turns(turns: list[dict[str, Any]]) -> list[dict[str, Any]]:
         messages.append({**base, "id": turn["id"] + ":user", "role": "user",
                          "content": turn["prompt"], "created_at": turn["created_at"]})
         if turn["status"] == "completed":
-            messages.append({**base, "id": turn["id"] + ":assistant", "role": "assistant",
-                             "content": turn["reply"], "created_at": turn["completed_at"]})
+            messages.append({
+                **base,
+                "id": turn["id"] + ":assistant",
+                "role": "assistant",
+                "content": turn["reply"],
+                "created_at": turn["completed_at"],
+                "sources": turn.get("sources", []),
+            })
     return messages

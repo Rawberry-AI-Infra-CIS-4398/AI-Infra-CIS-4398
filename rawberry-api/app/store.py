@@ -65,9 +65,23 @@ class InMemoryStore:
             if chunk['document_id'] in document_ids
         ]
 
-        return search_owned_chunks(
+        matches = search_owned_chunks(
             user_id, corpus_chunks + personal_chunks, query, limit
         )
+
+        documents += self.list_documents(corpus_owner(domain))
+        documents_by_id = {
+            document['id']: document for document in documents
+        }
+
+        for match in matches:
+            document = documents_by_id[match['document_id']]
+            metadata = document.get('metadata', {})
+            source = metadata.get('medical') or metadata.get('education') or {}
+            match['filename'] = document['filename']
+            match['authors'] = source.get('authors', [])
+
+        return matches
 
     def get_system_prompt(self, user_id: str) -> str:
         with self._lock:
@@ -130,7 +144,7 @@ class InMemoryStore:
             conversation['updated_at'] = now
             return {**deepcopy(turn), 'history': history, 'domain': conversation['domain']}
 
-    def finish_turn(self, user_id: str, conversation_id: str, turn_id: str, reply: str | None) -> None:
+    def finish_turn(self, user_id: str, conversation_id: str, turn_id: str, reply: str | None, sources: list[dict] | None = None) -> None:
         with self._lock:
             conversation = self._owned_conversation(user_id, conversation_id)
             turn = next((t for t in self._turns[conversation_id] if t['id'] == turn_id), None)
@@ -139,7 +153,12 @@ class InMemoryStore:
             if turn['status'] != 'pending':
                 raise ConversationBusy()
             now = self._now()
-            turn.update(status='completed' if reply is not None else 'failed', reply=reply, completed_at=now)
+            turn.update(
+                status='completed' if reply is not None else 'failed',
+                reply=reply,
+                completed_at=now,
+                sources=deepcopy(sources or []) if reply is not None else [],
+            )
             if reply is not None and conversation['description'] is None:
                 conversation['description'] = describe_exchange(turn['prompt'], reply)
             conversation['updated_at'] = now

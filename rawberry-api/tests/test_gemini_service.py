@@ -115,7 +115,12 @@ def test_chat_service_uses_mock_client_by_default(monkeypatch):
         store,
         'search_chat_chunks',
         MagicMock(return_value=[
-            {'text': 'Test document context', 'similarity': 0.9}
+            {
+                'document_id': 'test-document',
+                'filename': 'notes.txt',
+                'text': 'Test document context',
+                'similarity': 0.9,
+            }
         ]),
     )
 
@@ -125,7 +130,7 @@ def test_chat_service_uses_mock_client_by_default(monkeypatch):
 
     assert response == (
         'Use the following document context to answer the question: '
-        'Test document context. Question: hello'
+        '[1] Test document context. Question: hello'
     )
     assert isinstance(service.llm_client, MockChatClient)
 
@@ -136,7 +141,12 @@ def test_chat_service_uses_gemini_when_available(monkeypatch):
         store,
         'search_chat_chunks',
         MagicMock(return_value=[
-            {'text': 'Test document context.', 'similarity': 0.9}
+            {
+                'document_id': 'test-document',
+                'filename': 'notes.txt',
+                'text': 'Test document context.',
+                'similarity': 0.9,
+            }
         ]),
     )
     fake_llm = MagicMock()

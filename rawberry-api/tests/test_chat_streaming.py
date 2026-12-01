@@ -37,7 +37,13 @@ def setup(monkeypatch):
         store,
         'search_chat_chunks',
         MagicMock(return_value=[
-            {'text': 'Test document context.', 'similarity': 0.9}
+            {
+                'document_id': 'test-document',
+                'filename': 'notes.txt',
+                'authors': ['Test Author'],
+                'text': 'Test document context.',
+                'similarity': 0.9,
+            }
         ]),
     )
     llm = MagicMock()
@@ -53,6 +59,9 @@ def setup(monkeypatch):
 
 def test_stream_deltas_match_completed_answer_and_saved_history(setup):
     store, llm, _, client, body = setup
+    llm.stream_reply.side_effect = lambda *args, **kwargs: iter(
+        ['Hello', ' world', '! [1]\n']
+    )
     response = client.post('/chat', json=body)
     assert response.status_code == 200
     assert response.headers['content-type'].startswith('text/event-stream')
@@ -63,11 +72,21 @@ def test_stream_deltas_match_completed_answer_and_saved_history(setup):
     assert len({event['request_id'] for _, event in events}) == 1
     deltas = [event for name, event in events if name == 'delta']
     answer = ''.join(event['delta'] for event in deltas)
-    assert answer == 'Hello world!\n'  # Spaces and newlines survive chunk boundaries.
+    assert answer == 'Hello world! [1]\n'  # Spaces and newlines survive chunk boundaries.
     completed = events[-1][1]['response']
     assert completed['reply'] == answer
+    expected_sources = [{
+        'citation_id': 1,
+        'document_id': 'test-document',
+        'filename': 'notes.txt',
+        'authors': ['Test Author'],
+        'page_number': None,
+        'passage': 'Test document context.',
+    }]
+    assert completed['sources'] == expected_sources
     assert all(event['conversation_id'] == body['conversation_id'] and event['turn_id'] == completed['turn_id'] for event in deltas)
     history = store.list_messages('alice', body['conversation_id'])
+    assert history[-1]['sources'] == expected_sources
     assert [(m['role'], m['content'], m['status']) for m in history] == [
         ('user', 'hello', 'completed'), ('assistant', answer, 'completed')]
     assert store.list_conversations('alice')[0]['description'] is not None
@@ -99,10 +118,10 @@ def test_stream_failure_does_not_save_a_partial_answer(setup, monkeypatch, caplo
         monkeypatch.setattr(store, 'search_chat_chunks', MagicMock(side_effect=StorageError('private provider details')))
     else:
         finish = store.finish_turn
-        def fail_completion(user, identifier, turn, reply):
+        def fail_completion(user, identifier, turn, reply, sources=None):
             if reply is not None:
                 raise StorageError('private provider details')
-            return finish(user, identifier, turn, reply)
+            return finish(user, identifier, turn, reply, sources=sources)
         monkeypatch.setattr(store, 'finish_turn', fail_completion)
     response = client.post('/chat', json=body)
     events = sse_events(response.text)
@@ -143,7 +162,12 @@ def test_stream_uses_domain_history_and_separate_preferences(setup, monkeypatch)
     first = store.start_turn('alice', body['conversation_id'], 'Prior question')
     store.finish_turn('alice', body['conversation_id'], first['id'], 'Prior answer')
     store.set_system_prompt('alice', 'Be concise')
-    search = MagicMock(return_value=[{'text': 'Education context', 'similarity': 0.9}])
+    search = MagicMock(return_value=[{
+        'document_id': 'education-document',
+        'filename': 'education-notes.txt',
+        'text': 'Education context',
+        'similarity': 0.9,
+    }])
     monkeypatch.setattr(store, 'search_chat_chunks', search)
     client.post('/chat', json=body)
     search.assert_called_once_with('alice', 'hello', 'education', limit=3)
