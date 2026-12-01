@@ -100,3 +100,23 @@ class ShareResponse(BaseModel):
 class SharedConversation(BaseModel):
     conversation: ConversationRecord
     messages: list[MessageRecord]
+
+class TimelineEvent(BaseModel):
+    type: Literal["session_created", "turn"]
+    occurred_at: datetime
+    turn_id: str | None = None
+    ordinal: int | None = None
+    status: Literal["pending", "completed", "failed"] | None = None
+    prompt_preview: str | None = None
+    reply_preview: str | None = None
+    completed_at: datetime | None = None
+
+
+class ConversationTimeline(BaseModel):
+    id: str
+    title: str
+    domain: ChatDomain
+    description: str | None = None
+    created_at: datetime
+    updated_at: datetime
+    events: list[TimelineEvent]
