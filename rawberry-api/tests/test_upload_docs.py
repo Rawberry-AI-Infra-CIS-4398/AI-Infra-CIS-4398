@@ -23,5 +23,7 @@ def test_swagger_upload_assets_respect_proxy_root_path():
     with TestClient(create_app(store=InMemoryStore()), root_path='/api') as client:
         docs = client.get('/docs')
         assert '/api/static/upload-client.js' in docs.text
+        assert '/api/static/chat-summary.js' in docs.text
+        assert client.get('/static/chat-summary.js').status_code == 200
         assert "url: '/api/openapi.json'" in docs.text
         assert '/api/docs/oauth2-redirect' in docs.text

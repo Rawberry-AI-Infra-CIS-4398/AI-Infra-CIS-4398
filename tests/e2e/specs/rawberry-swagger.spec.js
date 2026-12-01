@@ -4,9 +4,12 @@ import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
 import { readChatResult } from '../sse.js';
 
-test.use({ baseURL: 'http://127.0.0.1:8000', storageState: { cookies: [], origins: [] } });
+test.use({
+  baseURL: `http://127.0.0.1:${process.env.RAWBERRY_DEMO_PORT || '8000'}`,
+  storageState: { cookies: [], origins: [] },
+});
 
-async function execute(page, method, path, { user, id, body, files, domain, status = 200 } = {}) {
+async function execute(page, method, path, { user, id, body, files, domain, status = 200, scores } = {}) {
   const operation = page.locator(`.opblock-${method.toLowerCase()}`).filter({
     has: page.locator(`.opblock-summary-path[data-path="${path}"]`),
   });
@@ -39,6 +42,7 @@ async function execute(page, method, path, { user, id, body, files, domain, stat
   ]);
   expect(response.status(), `${method} ${path}`).toBe(status);
   await expect(operation.locator('.live-responses-table .response-col_status').last()).toHaveText(new RegExp(`^${status}\\b`));
+  if (scores) await expect(operation.locator('.rawberry-chat-summary > p')).toHaveText(scores);
   await summary.click();
   return method === 'POST' && path === '/chat'
     ? readChatResult(response)
@@ -87,6 +91,10 @@ test('Swagger demonstrates prompts, follow-up context, history, and sharing', as
   });
   const first = 'What was the Continental Congress?';
   const followUp = 'What did it do next?';
+  await execute(page, 'POST', '/upload', {
+    user: owner, domain: 'education', status: 201,
+    files: [{ name: 'congress.txt', mimeType: 'text/plain', buffer: Buffer.from(`${first} ${followUp}`) }],
+  });
   for (const message of [first, followUp]) {
     const { reply } = await execute(page, 'POST', '/chat', { user: owner, body: { conversation_id: id, message } });
     expect(reply).toContain(first);
@@ -144,7 +152,7 @@ print(json.dumps([base64.b64encode(sample).decode() for sample in samples]))
   }
 });
 
-test('Swagger shows retrieval match and citations in answers and saved history', async ({ page }) => {
+test('Swagger displays answer support under retrieval match and history saves the same score', async ({ page }) => {
   const user = `swagger-citations-${randomUUID()}`;
   const text = `Registry marker ${user} is PINE-724.`;
   await page.goto('/docs');
@@ -155,7 +163,10 @@ test('Swagger shows retrieval match and citations in answers and saved history',
   const { id } = await execute(page, 'POST', '/conversations', {
     user, status: 201, body: { title: 'Retrieval citations', domain: 'education' },
   });
-  const answer = await execute(page, 'POST', '/chat', { user, body: { conversation_id: id, message: text } });
+  const answer = await execute(page, 'POST', '/chat', {
+    user, body: { conversation_id: id, message: text },
+    scores: ['Retrieval match: 100%', 'Answer support: 100% · 1 of 1 claims verified'],
+  });
   expect(answer.retrieval_match_percent).toBe(100);
   expect(answer.sources).toContainEqual({
     document_id: uploaded[0].document_id, filename: `${user}.txt`, page_number: null,
@@ -164,4 +175,12 @@ test('Swagger shows retrieval match and citations in answers and saved history',
   const history = await execute(page, 'GET', '/conversations/{conversation_id}/messages', { user, id });
   expect(history[1].sources).toEqual(answer.sources);
   expect(history[1].retrieval_match_percent).toBe(100);
+  expect(history[1].answer_support).toEqual(answer.answer_support);
+  expect(answer.answer_support).toMatchObject({ percent: 100, verified_claims: 1, total_claims: 1 });
+
+  const unsupported = await execute(page, 'POST', '/chat', {
+    user, body: { conversation_id: id, message: text.toUpperCase() },
+    scores: ['Retrieval match: 100%', 'Answer support: Unavailable'],
+  });
+  expect(unsupported.answer_support).toBeNull();
 });

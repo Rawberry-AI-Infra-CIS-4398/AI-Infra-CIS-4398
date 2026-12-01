@@ -93,10 +93,29 @@ class RetrievalMetadata(BaseModel):
     )
 
 
+class VerifiedCitation(SourceCitation):
+    quote: str = Field(description="Complete matching sentence with normalized whitespace.")
+
+
+class ClaimSupport(BaseModel):
+    line: int = Field(ge=1)
+    text: str
+    verified: bool
+    citation: VerifiedCitation | None = None
+
+
+class AnswerSupport(BaseModel):
+    percent: int = Field(ge=0, le=100)
+    verified_claims: int = Field(ge=0)
+    total_claims: int = Field(ge=1)
+    claims: list[ClaimSupport]
+
+
 class ChatResponse(RetrievalMetadata):
     conversation_id: str
     turn_id: str
     reply: str
+    answer_support: AnswerSupport | None = None
 
 
 class ChatStatusEvent(BaseModel):
@@ -116,6 +135,9 @@ class ChatDeltaEvent(BaseModel):
 class MessageRecord(BaseModel):
     retrieval_match_percent: int | None = None
     sources: list[SourceCitation] = Field(default_factory=list)
+    answer_support: AnswerSupport | None = Field(
+        default=None, description="Direct quote coverage. Null when verification is unavailable.",
+    )
     id: str
     turn_id: str
     role: Literal["user", "assistant"]

@@ -256,7 +256,7 @@ def chat(request: ChatRequest, user_id: User, service: ChatService = Depends(get
     """Stream progress updates and Gemini answer chunks over SSE, then save the completed exchange.
 
     Append each delta event to the displayed answer. The completed status contains
-    the full saved reply; failed marks an incomplete answer. Requires an owned
+    the full saved reply and its direct quote coverage; failed marks an incomplete answer. Requires an owned
     conversation and X-User-ID. The response is always text/event-stream.
     """
     turn = service.prepare_turn(user_id, request)
@@ -291,7 +291,8 @@ def chat(request: ChatRequest, user_id: User, service: ChatService = Depends(get
             response = ChatResponse(conversation_id=str(request.conversation_id), turn_id=turn['id'],
                                     reply=''.join(parts),
                                     retrieval_match_percent=turn.get('retrieval_match_percent'),
-                                    sources=turn.get('sources', []))
+                                    sources=turn.get('sources', []),
+                                    answer_support=turn.get('answer_support'))
             yield _format_status_event(ChatStatusEvent(request_id=request_id, status='completed',
                                                        message='Response complete.', response=response))
         finally:

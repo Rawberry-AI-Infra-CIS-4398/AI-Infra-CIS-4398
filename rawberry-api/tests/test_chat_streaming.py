@@ -15,6 +15,7 @@ from app.config import Settings
 from app.conversation import CONVERSATION_TTL_SECONDS
 from app.main import create_app
 from app.repository import StorageError
+from app.services.answer_support import EVIDENCE_MARKER, NOT_ENOUGH_EVIDENCE_REPLY
 from app.services.chat_service import ChatService
 from app.services.gemini_service import GeminiChatClient
 from app.store import InMemoryStore
@@ -72,6 +73,36 @@ def test_stream_deltas_match_completed_answer_and_saved_history(setup):
     assert [(m['role'], m['content'], m['status']) for m in history] == [
         ('user', 'hello', 'completed'), ('assistant', answer, 'completed')]
     assert store.list_conversations('alice')[0]['description'] is not None
+    llm.generate_reply.assert_not_called()
+
+
+@pytest.mark.parametrize('trailer,expected_percent', [
+    ('', None),
+    (f'\n{EVIDENCE_MARKER}\n[{{', None),
+    (f'\n{EVIDENCE_MARKER}\n[]', 0),
+])
+def test_completed_answer_survives_unavailable_or_zero_support(setup, trailer, expected_percent):
+    _, llm, _, client, body = setup
+    llm.stream_reply.return_value = iter(['Uncited factual statement.' + trailer])
+    llm.stream_reply.side_effect = None
+    events = sse_events(client.post('/chat', json=body).text)
+    answer = events[-1][1]['response']
+    assert answer['reply'].strip() == 'Uncited factual statement.'
+    score = answer['answer_support']
+    assert (score['percent'] if score else None) == expected_percent
+    saved = client.get(f"/conversations/{body['conversation_id']}/messages").json()[1]
+    assert saved['content'] == answer['reply']
+    assert saved['answer_support'] == score
+
+
+def test_empty_retrieval_completes_without_model_call(setup, monkeypatch):
+    store, llm, _, client, body = setup
+    monkeypatch.setattr(store, 'search_chat_chunks', lambda *args, **kwargs: [])
+    events = sse_events(client.post('/chat', json=body).text)
+    answer = events[-1][1]['response']
+    assert answer['reply'] == NOT_ENOUGH_EVIDENCE_REPLY
+    assert answer['answer_support'] is None
+    llm.stream_reply.assert_not_called()
     llm.generate_reply.assert_not_called()
 
 

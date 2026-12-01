@@ -22,7 +22,7 @@ from app.retrieval.embeddings import (
     VertexEmbeddingProvider,
     validate_embedding,
 )
-REQUIRED_SCHEMA_VERSIONS = ('baseline_001', 'retrieval_metadata_002')
+REQUIRED_SCHEMA_VERSIONS = ('baseline_001', 'retrieval_metadata_002', 'answer_support_003')
 from app.corpora import corpus_owner
 
 
@@ -283,7 +283,8 @@ class PostgresRepository:
         with self._connection() as connection:
             session_id = self._owned_conversation(connection, user_id, conversation_id)
             turns = connection.execute(
-                "SELECT id::text AS id, prompt, reply, status, created_at, completed_at, retrieval_match_percent, sources "
+                "SELECT id::text AS id, prompt, reply, status, created_at, completed_at, "
+                "retrieval_match_percent, sources, answer_support "
                 "FROM chat_turn WHERE session_id = %s ORDER BY ordinal", (session_id,),
             ).fetchall()
             return messages_from_turns(turns)
@@ -321,18 +322,21 @@ class PostgresRepository:
             return {**turn, 'history': list(reversed(history)), 'domain': domain}
 
     def finish_turn(self, user_id: str, conversation_id: str, turn_id: str, reply: str | None,
-                    *, retrieval_match_percent: int | None = None, sources: list[dict[str, Any]] | None = None) -> None:
+                    *, retrieval_match_percent: int | None = None, sources: list[dict[str, Any]] | None = None,
+                    answer_support: dict[str, Any] | None = None) -> None:
         from psycopg.types.json import Jsonb
 
         with self._connection() as connection:
             session_id = self._owned_conversation(connection, user_id, conversation_id)
             result = connection.execute(
                 "UPDATE chat_turn SET reply = %s, status = %s, completed_at = CURRENT_TIMESTAMP, "
-                "retrieval_match_percent = %s, sources = %s "
+                "retrieval_match_percent = %s, sources = %s, answer_support = %s "
                 "WHERE session_id = %s AND id::text = %s AND status = 'pending' RETURNING id, prompt",
                 (reply, 'completed' if reply is not None else 'failed',
                  retrieval_match_percent if reply is not None else None,
-                 Jsonb((sources or []) if reply is not None else []), session_id, turn_id),
+                 Jsonb((sources or []) if reply is not None else []),
+                 Jsonb(answer_support) if reply is not None and answer_support is not None else None,
+                 session_id, turn_id),
             ).fetchone()
             if result is None:
                 raise ConversationBusy()
@@ -421,7 +425,8 @@ class PostgresRepository:
             if conversation is None:
                 raise ResourceNotFound()
             turns = connection.execute(
-                "SELECT id::text AS id, prompt, reply, status, created_at, completed_at, retrieval_match_percent, sources "
+                "SELECT id::text AS id, prompt, reply, status, created_at, completed_at, "
+                "retrieval_match_percent, sources, answer_support "
                 "FROM chat_turn WHERE session_id = %s ORDER BY ordinal", (conversation.pop('session_id'),),
             ).fetchall()
             return {'conversation': conversation, 'messages': messages_from_turns(turns)}

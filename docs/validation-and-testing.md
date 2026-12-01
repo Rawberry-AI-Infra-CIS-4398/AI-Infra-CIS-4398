@@ -129,6 +129,8 @@ docker exec -i rawberry-validation-pg16 psql -U postgres -d rawberry_test \
   -v ON_ERROR_STOP=1 < rawberry-db/init/schema.sql
 docker exec -i rawberry-validation-pg16 psql -U postgres -d rawberry_test \
   -v ON_ERROR_STOP=1 < rawberry-db/migrations/retrieval_metadata_002.sql
+docker exec -i rawberry-validation-pg16 psql -U postgres -d rawberry_test \
+  -v ON_ERROR_STOP=1 < rawberry-db/migrations/answer_support_003.sql
 env -u DATABASE_URL PYTHONPATH=rawberry-api DEVELOPER_UPLOAD_API_KEY=test-upload-key \
   TEST_DATABASE_URL=postgresql://postgres:contract-local-only@127.0.0.1:55432/rawberry_test \
   python -B tests/e2e/serve_demo.py
@@ -141,8 +143,9 @@ from `tests/e2e` with the same Python environment activated:
 PLAYWRIGHT_HEADLESS=true npm test -- specs/rawberry-swagger.spec.js specs/rawberry-demo.spec.js
 ```
 
-Expect three Swagger browser tests and one HTTP test. Stop the server with Ctrl+C
+Expect four Swagger browser tests and one HTTP test. Stop the server with Ctrl+C
 and remove the disposable database with `docker stop rawberry-validation-pg16`.
+If port 8000 is occupied, set `RAWBERRY_DEMO_PORT` for both the demo and Playwright.
 
 ### Feature steps
 
@@ -154,7 +157,7 @@ and remove the disposable database with `docker stop rawberry-validation-pg16`.
 | Sharing | In RAWBerry `/docs`, use the owner's ID to `PUT /conversations/{id}/shares` with `{"user_ids":["demo-recipient"]}`. Read `GET /shared/{id}` as the recipient. Clear the list and repeat the recipient read to show the `404`. The API supports recipient permissions. Shareable URLs have no route in this build. |
 | Document processing | Use the developer key to upload synthetic PDF, DOCX, and TXT files to the medical and education corpora. Check the chunk count and ask a question in the matching conversation domain. The Swagger rehearsal verifies both upload routes and corpus isolation. |
 
-## Retrieval match and source citations in Swagger
+## Retrieval match, answer support, and source citations in Swagger
 
 After applying the database migration and starting the updated API, open `/docs`.
 Upload a short TXT or PDF using `POST /uploadedu` and `X-Developer-Key`, create an
@@ -167,12 +170,16 @@ repeated blank lines should still end at source line 5 even if cleaning removes
 one blank line. Documents without extraction maps return null line ranges.
 These ranges are extracted text locations, not printed PDF line labels.
 Use a complete uploaded sentence as the question for a 100% retrieval match.
+The local demo returns that sentence verbatim with a verified citation. Check
+that **Answer support: 100% · 1 of 1 claims verified** appears directly below
+**Retrieval match**. Inspect the `delta` events to confirm they carry only the
+visible answer. The completed event contains the score and verified citation.
 
 Read `/conversations/{conversation_id}/messages`, then share the conversation and
 read `/shared/{conversation_id}` as the recipient. Assistant metadata must match
-the original response. `/chat/stream` returns the same metadata in the completed
-SSE event. With an empty corpus, expect null and an empty list. These percentages
-measure retrieval relevance, not answer correctness; mock chat also returns them.
+the completed `/chat` SSE response. With an empty corpus, expect unavailable
+scores and an empty source list. Answer support measures direct quote coverage.
+Paraphrases and possible contradictions require human review.
 
 The local browser scenario is `tests/e2e/specs/rawberry-swagger.spec.js`:
 

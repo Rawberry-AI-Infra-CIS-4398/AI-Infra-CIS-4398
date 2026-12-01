@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from app.api.routes import get_chat_service
 from app.main import create_app
 from app.postgres_repository import PostgresRepository
+from app.services.answer_support import EVIDENCE_MARKER
 from app.services.chat_service import ChatService
 from app.store import InMemoryStore
 from test_api import ask, chat_result, conversation
@@ -106,6 +107,68 @@ def test_forward_migration_preserves_old_turns_and_is_repeatable(database_url):
     saved = repository.list_messages('alice', identifier)[1]
     assert saved['content'] == 'Existing answer'
     assert saved['retrieval_match_percent'] is None and saved['sources'] == []
+
+
+def test_answer_support_migration_preserves_prior_turns_and_is_repeatable(database_url):
+    repository = PostgresRepository(database_url)
+    identifier = repository.create_conversation('alice', 'Legacy')['id']
+    turn = repository.start_turn('alice', identifier, 'Question')
+    repository.finish_turn('alice', identifier, turn['id'], 'Existing answer', retrieval_match_percent=80)
+    migration = Path(__file__).resolve().parents[2] / 'rawberry-db/migrations/answer_support_003.sql'
+    with psycopg.connect(database_url, autocommit=True) as connection:
+        connection.execute('ALTER TABLE chat_turn DROP COLUMN answer_support')
+        connection.execute("DELETE FROM schema_migration WHERE version = 'answer_support_003'")
+        connection.execute(migration.read_text())
+        connection.execute(migration.read_text())
+    repository.check_ready()
+    saved = repository.list_messages('alice', identifier)[1]
+    assert saved['content'] == 'Existing answer'
+    assert saved['retrieval_match_percent'] == 80
+    assert saved['answer_support'] is None
+
+
+def test_answer_support_is_hidden_from_deltas_and_saved_with_citations(store):
+    claims = ['The registry code is PINE-724.', 'Dr. Tan keeps the registry.', 'The registry is online.']
+    answer_text = '\n\n'.join(claims) + '\n'
+    proposals = json.dumps([
+        {'line': 1, 'source': 1, 'quote': claims[0]},
+        {'line': 3, 'source': 1, 'quote': claims[1]},
+    ])
+    llm = MagicMock()
+    llm.stream_reply.return_value = iter([
+        answer_text, EVIDENCE_MARKER[:6], EVIDENCE_MARKER[6:] + '\n', proposals,
+    ])
+    app = create_app(store=store)
+    app.dependency_overrides[get_chat_service] = lambda: ChatService(store, llm_client=llm)
+    with TestClient(app, headers={'X-User-ID': 'alice'}) as client:
+        uploaded = client.post('/uploadedu', headers={'X-Developer-Key': 'test-upload-key'}, files=[
+            ('files', ('registry.txt', b'The registry code\n is PINE-724. Dr. Tan keeps the registry.', 'text/plain')),
+        ])
+        assert uploaded.status_code == 201
+        identifier = conversation(client)
+        response = ask(client, identifier, 'registry code PINE-724')
+        answer = chat_result(response)
+        events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith('data: ')]
+        assert ''.join(event['delta'] for event in events if 'delta' in event) == answer['reply'] == answer_text
+        assert EVIDENCE_MARKER not in response.text
+        score = answer['answer_support']
+        assert (score['percent'], score['verified_claims'], score['total_claims']) == (67, 2, 3)
+        assert [(claim['line'], claim['text'], claim['verified']) for claim in score['claims']] == [
+            (1, claims[0], True), (3, claims[1], True), (5, claims[2], False),
+        ]
+        assert score['claims'][0]['citation'] == {**answer['sources'][0], 'quote': claims[0]}
+        assert score['claims'][2]['citation'] is None
+        assert client.put(f'/conversations/{identifier}/shares', json={'user_ids': ['bob']}).status_code == 200
+
+    llm.stream_reply.assert_called_once()
+    llm.generate_reply.assert_not_called()
+    assert EVIDENCE_MARKER in llm.stream_reply.call_args.kwargs['system_instruction']
+    restarted = PostgresRepository(store._database_url) if isinstance(store, PostgresRepository) else store
+    with TestClient(create_app(store=restarted), headers={'X-User-ID': 'alice'}) as client:
+        history = client.get(f'/conversations/{identifier}/messages').json()
+        assert history[0]['answer_support'] is None
+        assert history[1]['answer_support'] == score
+        assert client.get(f'/shared/{identifier}', headers={'X-User-ID': 'bob'}).json()['messages'] == history
 
 
 @pytest.mark.parametrize('name, raw, expected_page, first_line, last_line, excerpt', [

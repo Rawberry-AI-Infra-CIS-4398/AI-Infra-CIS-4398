@@ -111,20 +111,19 @@ the displayed answer; chunk boundaries may split words and do not necessarily
 match individual tokens.
 
 The completed status includes `conversation_id`, `turn_id`, `reply`,
-`retrieval_match_percent`, and `sources` in its `response` object.
+`retrieval_match_percent`, `sources`, and `answer_support` in its `response` object.
 
 `retrieval_match_percent` is the highest current-question passage similarity multiplied
 by 100, rounded to the nearest whole percent (ties to even). It describes retrieval
 relevance, not model confidence, factual accuracy, or verified answer support. No
-retrieved passages means `null` and an empty `sources` list; answers can still be generated.
+retrieved passages means `null` and an empty `sources` list. The API streams an
+insufficient-context reply without calling Gemini.
 In-memory hash retrieval and PostgreSQL model embeddings can produce different scores.
 
 `sources` contains every retrieved passage supplied to the model (up to the existing
 three-passage limit), in retrieval order. `filename` is exactly the uploaded filename,
 read from storage. The model receives these source labels beside the passages and is
-instructed to use them when citing, rather than production filenames or page labels
-embedded in document text. Structured `sources` remains the authoritative citation
-list; generated citation text can still contain model errors.
+instructed to use them when asked about filenames and locations.
 Each entry includes `document_id`, `filename`,
 `page_number` (null for TXT/DOCX), zero-based `chunk_index`, and `excerpt` (the supplied
 chunk text), `source_start_line`, and `source_end_line` (inclusive, starting at 1).
@@ -138,12 +137,31 @@ Multiple passages can reference the same document. This is a context
 list, not a list of verified supporting claims. Earlier conversation context is not
 included in the current score or source list.
 
+`answer_support` measures direct quote coverage. The server divides the number
+of verified factual answer lines by the total number of factual answer lines
+and rounds to a whole percentage. Gemini proposes citations in a trailing
+section of the same response. The server withholds that section from the
+visible reply and checks each proposal against the retrieved passage it cites.
+A line verifies only if it matches the proposed quote and a complete sentence
+in that passage after whitespace normalization. Uncited factual lines count
+toward the total. Paraphrases and possible contradictions require human review.
+
+Swagger displays **Answer support** immediately below **Retrieval match**.
+An available score includes `percent`, `verified_claims`, `total_claims`,
+and `claims`. Each claim has its visible `line` number, `text`, `verified`
+status, and a `citation` (the retrieved source metadata plus the verified
+`quote`, or `null`). A completed answer can still have
+`answer_support: null` (**Unavailable**) when there are no factual claims, no
+retrieved passages, or missing or malformed evidence. A valid check that
+verifies zero claims displays **0%**.
+
 ```json
 {
   "conversation_id": "550e8400-e29b-41d4-a716-446655440000",
   "turn_id": "550e8400-e29b-41d4-a716-446655440001",
   "reply": "The registry code is PINE-724.",
   "retrieval_match_percent": 83,
+  "answer_support": null,
   "sources": [{
     "document_id": "550e8400-e29b-41d4-a716-446655440002",
     "filename": "registry.pdf",
@@ -158,7 +176,8 @@ included in the current score or source list.
 
 The same fields appear in the stream's completed `response` and are saved with the
 answer for history and shared conversation reads. User messages and older assistant
-messages have `retrieval_match_percent: null` and `sources: []`. Saved source excerpts
+messages have `retrieval_match_percent: null`, `sources: []`, and
+`answer_support: null`. Saved source excerpts
 are snapshots of the supplied passages; history reads do not rerun retrieval.
 The stream reports progress and answer deltas; clients must inspect its final status
 event to determine success.

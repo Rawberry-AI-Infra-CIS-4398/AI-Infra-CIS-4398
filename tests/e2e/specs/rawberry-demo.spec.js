@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 import { readChatResult } from '../sse.js';
 
 test.use({
-  baseURL: 'http://127.0.0.1:8000',
+  baseURL: `http://127.0.0.1:${process.env.RAWBERRY_DEMO_PORT || '8000'}`,
   storageState: { cookies: [], origins: [] },
 });
 

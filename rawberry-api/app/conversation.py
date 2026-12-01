@@ -29,5 +29,6 @@ def messages_from_turns(turns: list[dict[str, Any]]) -> list[dict[str, Any]]:
             messages.append({**base, "id": turn["id"] + ":assistant", "role": "assistant",
                              "content": turn["reply"], "created_at": turn["completed_at"],
                              "retrieval_match_percent": turn.get("retrieval_match_percent"),
-                             "sources": turn.get("sources", [])})
+                             "sources": turn.get("sources", []),
+                             "answer_support": turn.get("answer_support")})
     return messages

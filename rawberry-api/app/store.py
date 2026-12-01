@@ -145,7 +145,8 @@ class InMemoryStore:
             return {**deepcopy(turn), 'history': history, 'domain': conversation['domain']}
 
     def finish_turn(self, user_id: str, conversation_id: str, turn_id: str, reply: str | None,
-                    *, retrieval_match_percent: int | None = None, sources: list[dict[str, Any]] | None = None) -> None:
+                    *, retrieval_match_percent: int | None = None, sources: list[dict[str, Any]] | None = None,
+                    answer_support: dict[str, Any] | None = None) -> None:
         with self._lock:
             conversation = self._owned_conversation(user_id, conversation_id)
             turn = next((t for t in self._turns[conversation_id] if t['id'] == turn_id), None)
@@ -156,7 +157,8 @@ class InMemoryStore:
             now = self._now()
             turn.update(status='completed' if reply is not None else 'failed', reply=reply, completed_at=now,
                         retrieval_match_percent=retrieval_match_percent if reply is not None else None,
-                        sources=deepcopy(sources or []) if reply is not None else [])
+                        sources=deepcopy(sources or []) if reply is not None else [],
+                        answer_support=deepcopy(answer_support) if reply is not None else None)
             if reply is not None and conversation['description'] is None:
                 conversation['description'] = describe_exchange(turn['prompt'], reply)
             conversation['updated_at'] = now
