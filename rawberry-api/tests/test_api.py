@@ -21,6 +21,16 @@ def client():
     with TestClient(create_app(store=InMemoryStore()), headers={'X-User-ID': 'alice'}) as client:
         yield client
 
+@pytest.fixture
+def document_context(monkeypatch):
+    monkeypatch.setattr(
+        InMemoryStore,
+        'search_chat_chunks',
+        MagicMock(return_value=[
+            {'document_id': 'test-doc', 'filename': 'test.txt', 'chunk_index': 0,
+             'text': 'Test document context.', 'similarity': 0.9}
+        ]),
+    )
 
 def conversation(client, user='alice'):
     response = client.post('/conversations', headers={'X-User-ID': user}, json={'domain': 'education', 'title': 'Research'})
@@ -152,20 +162,29 @@ def exercise_isolation(store):
         assert first_reply.status_code == 200
         assert 'recent_items' not in first_reply.text
         assert 'alice-document' in captured[-1] and 'bob-document' in captured[-1]
-        assert instructions[-1] == 'alice-preference'
+        assert instructions[-1].startswith(
+            'Answer factual questions using only the retrieved document context.'
+        )
+        assert instructions[-1].endswith('alice-preference')
+        assert 'bob-preference' not in instructions[-1]
         assert 'alice-preference' not in captured[-1] and 'bob-preference' not in captured[-1]
-        assert ask(client, first, 'follow-up').status_code == 200
+        assert ask(client, first, 'gamma follow-up').status_code == 200
         assert 'first-conversation-only' in captured[-1] and 'answer-1' in captured[-1]
         assert ask(client, second, 'gamma separate').status_code == 200
         assert 'first-conversation-only' not in captured[-1]
         assert 'alice-document' in captured[-1]  # every education chat uses the shared education corpus
-        assert instructions[-1] == 'alice-preference'
+        assert instructions[-1].startswith(
+            'Answer factual questions using only the retrieved document context.'
+        )
+        assert instructions[-1].endswith('alice-preference')
+        assert 'bob-preference' not in instructions[-1]
         assert ask(client, other, 'gamma', user='bob').status_code == 200
         assert 'bob-document' in captured[-1] and 'alice-document' in captured[-1]
-        assert instructions[-1] == 'bob-preference'
+        assert instructions[-1].endswith('bob-preference')
+        assert 'alice-preference' not in instructions[-1]
         history = client.get('/conversations/' + first + '/messages').json()
         assert [m['role'] for m in history] == ['user', 'assistant', 'user', 'assistant']
-        assert [m['content'] for m in history] == ['gamma first-conversation-only', 'answer-1', 'follow-up', 'answer-2']
+        assert [m['content'] for m in history] == ['gamma first-conversation-only', 'answer-1', 'gamma follow-up', 'answer-2']
         assert all(m['status'] == 'completed' for m in history)
         alice_document = store.list_documents('corpus:education')[0]['id']
         with pytest.raises(ResourceNotFound):
@@ -176,7 +195,7 @@ def test_users_and_conversations_are_isolated():
     exercise_isolation(InMemoryStore())
 
 
-def test_preferences_are_separate_system_instructions_and_clear_on_next_turn(client):
+def test_preferences_are_separate_system_instructions_and_clear_on_next_turn(client, document_context):
     llm = MagicMock()
     llm.stream_reply.side_effect = lambda *args, **kwargs: iter(['An answer'])
     store = client.app.state.store
@@ -185,21 +204,36 @@ def test_preferences_are_separate_system_instructions_and_clear_on_next_turn(cli
     assert client.put('/me/system-prompt', json={'prompt': preference}).status_code == 200
     first = conversation(client)
     assert ask(client, first, 'Explain gravity').status_code == 200
-    assert llm.stream_reply.call_args.kwargs == {'system_instruction': preference}
+    instruction = llm.stream_reply.call_args.kwargs['system_instruction']
+    assert instruction.startswith(
+        'Answer factual questions using only the retrieved document context.'
+    )
+    assert instruction.endswith(preference)
     assert preference not in llm.stream_reply.call_args.args[0]
     # The preference applies to new chats too, without copying it into history.
     second = conversation(client)
     assert ask(client, second, 'Explain tides').status_code == 200
-    assert llm.stream_reply.call_args.kwargs == {'system_instruction': preference}
+    instruction = llm.stream_reply.call_args.kwargs['system_instruction']
+    assert instruction.startswith(
+        'Answer factual questions using only the retrieved document context.'
+    )
+    assert instruction.endswith(preference)
     assert preference not in llm.stream_reply.call_args.args[0]
     updated_preference = 'Use a professional tone.'
     assert client.put('/me/system-prompt', json={'prompt': updated_preference}).status_code == 200
     assert ask(client, first, 'Explain further').status_code == 200
-    assert llm.stream_reply.call_args.kwargs == {'system_instruction': updated_preference}
+    instruction = llm.stream_reply.call_args.kwargs['system_instruction']
+    assert instruction.endswith(updated_preference)
+    assert preference not in instruction
     assert updated_preference not in llm.stream_reply.call_args.args[0]
     assert client.put('/me/system-prompt', json={'prompt': ''}).status_code == 200
     assert ask(client, first, 'Tell me more').status_code == 200
-    assert llm.stream_reply.call_args.kwargs == {'system_instruction': None}
+    instruction = llm.stream_reply.call_args.kwargs['system_instruction']
+    assert instruction.startswith(
+        'Answer factual questions using only the retrieved document context.'
+    )
+    assert 'User style preferences' not in instruction
+    assert updated_preference not in instruction
     assert preference not in llm.stream_reply.call_args.args[0]
 
 
@@ -210,12 +244,15 @@ def test_stream_events_and_persisted_history(client):
     events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith('data: ')]
     assert [e['status'] for e in events if 'status' in e] == ['received', 'generating', 'completed']
     assert len({e['request_id'] for e in events}) == 1
-    assert events[-1]['response']['reply'] == 'You said: hello'
+    assert events[-1]['response']['reply'] == (
+        'There is not enough context in the seeded database '
+        'and available documents to answer this question.'
+    )
     assert set(events[-1]['response']) == {'conversation_id', 'turn_id', 'reply', 'retrieval_match_percent', 'sources'}
     assert len(client.get('/conversations/' + identifier + '/messages').json()) == 2
 
 
-def test_generation_failure_is_recorded_and_can_be_retried():
+def test_generation_failure_is_recorded_and_can_be_retried(document_context):
     store = InMemoryStore()
     app = create_app(store=store)
     llm = MagicMock()
@@ -337,7 +374,7 @@ def test_upload_batch_validation_and_size_limit(client, monkeypatch):
     assert client.app.state.store.list_documents('corpus:education') == []
 
 
-def test_chat_uses_configured_gemini_client(monkeypatch, client):
+def test_chat_uses_configured_gemini_client(monkeypatch, client, document_context):
     monkeypatch.setenv('USE_MOCK_CHAT', 'false')
     monkeypatch.setenv('GOOGLE_CLOUD_PROJECT', 'demo-project')
     from app.services import chat_service
@@ -347,7 +384,7 @@ def test_chat_uses_configured_gemini_client(monkeypatch, client):
     assert '"reply":"gemini reply"' in ask(client, conversation(client)).text
 
 
-def test_model_history_is_bounded_and_excludes_failed_turns():
+def test_model_history_is_bounded_and_excludes_failed_turns(document_context):
     store = InMemoryStore()
     identifier = store.create_conversation('alice', 'Bounded')['id']
     for index in range(12):

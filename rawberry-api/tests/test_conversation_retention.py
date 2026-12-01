@@ -53,7 +53,7 @@ def test_activity_extends_ttl_and_cleanup_preserves_other_data(monkeypatch):
     other = store.create_conversation('bob', 'Old too')['id']
     store.set_system_prompt('alice', 'Be concise')
     store.save_documents('alice', [({'id': 'document', 'embedding_status': 'pending'}, b'alpha', [])])
-    clock[0] += timedelta(hours=23)
+    clock[0] += timedelta(days=6, hours=23)
     turn = store.start_turn('alice', active, 'Question')
     clock[0] += timedelta(minutes=1)
     store.finish_turn('alice', active, turn['id'], 'Answer')
@@ -67,7 +67,7 @@ def test_activity_extends_ttl_and_cleanup_preserves_other_data(monkeypatch):
     assert store.get_document_content('alice', 'document') == b'alpha'
     assert store.get_system_prompt('alice') == 'Be concise'
     # Finishing the turn also extends the window.
-    clock[0] = datetime(2026, 1, 8, 23, tzinfo=timezone.utc)
+    clock[0] = datetime(2026, 1, 14, 23, tzinfo=timezone.utc)
     assert store.list_conversations('alice')
     clock[0] += timedelta(minutes=1)
     with pytest.raises(ResourceNotFound):
