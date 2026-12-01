@@ -45,6 +45,9 @@ def database_url(monkeypatch):
     try:
         with psycopg.connect(url, autocommit=True) as connection:
             connection.execute((root / "init/schema.sql").read_text())
+            connection.execute(
+                (root / "migrations/retrieval_metadata_002.sql").read_text()
+            )
         yield url
     finally:
         with psycopg.connect(base_url, autocommit=True) as admin:

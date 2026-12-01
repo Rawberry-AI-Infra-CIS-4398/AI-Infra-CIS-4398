@@ -37,7 +37,13 @@ def setup(monkeypatch):
         store,
         'search_chat_chunks',
         MagicMock(return_value=[
-            {'text': 'Test document context.', 'similarity': 0.9}
+            {
+                'document_id': 'test-document',
+                'filename': 'notes.txt',
+                'authors': ['Test Author'],
+                'text': 'Test document context.',
+                'similarity': 0.9,
+            }
         ]),
     )
     llm = MagicMock()
@@ -65,9 +71,18 @@ def test_stream_deltas_match_completed_answer_and_saved_history(setup):
     answer = ''.join(event['delta'] for event in deltas)
     assert answer == 'Hello world!\n'  # Spaces and newlines survive chunk boundaries.
     completed = events[-1][1]['response']
-    assert completed['reply'] == answer
+    expected_sources = [{
+        'citation_id': 1,
+        'document_id': 'test-document',
+        'filename': 'notes.txt',
+        'authors': ['Test Author'],
+        'page_number': None,
+        'passage': 'Test document context.',
+    }]
+    assert completed['sources'] == expected_sources
     assert all(event['conversation_id'] == body['conversation_id'] and event['turn_id'] == completed['turn_id'] for event in deltas)
     history = store.list_messages('alice', body['conversation_id'])
+    assert history[-1]['sources'] == expected_sources
     assert [(m['role'], m['content'], m['status']) for m in history] == [
         ('user', 'hello', 'completed'), ('assistant', answer, 'completed')]
     assert store.list_conversations('alice')[0]['description'] is not None
