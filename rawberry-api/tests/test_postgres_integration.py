@@ -197,7 +197,12 @@ def test_model_context_is_bounded_while_postgres_history_stays_complete(database
         store,
         'search_chat_chunks',
         MagicMock(return_value=[
-            {'text': 'Test document context', 'similarity': 0.9}
+            {
+                'document_id': 'test-document',
+                'filename': 'notes.txt',
+                'text': 'Test document context',
+                'similarity': 0.9,
+            }
         ]),
     )
     app = create_app(store=store)
@@ -224,7 +229,7 @@ def test_model_context_is_bounded_while_postgres_history_stays_complete(database
         context, current = prompt.split('\nCurrent message:\n')
         assert current == (
             'Use the following document context to answer the question: '
-            'Test document context. Question: Current question'
+            '[1] Test document context. Question: Current question'
         )
         assert [json.loads(line) for line in context.splitlines()[1:]] == [
             {'user': message, 'assistant': 'Recorded answer'} for message in messages[-expected_turns:]

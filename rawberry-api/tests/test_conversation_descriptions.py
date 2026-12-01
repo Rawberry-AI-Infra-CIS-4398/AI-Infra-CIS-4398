@@ -17,6 +17,8 @@ def test_description_appears_after_first_success_and_stays_stable(monkeypatch):
         'search_chat_chunks',
         MagicMock(return_value=[
             {
+                'document_id': 'solar-document',
+                'filename': 'solar-notes.txt',
                 'text': 'Solar panels convert sunlight into electricity.',
                 'similarity': 0.9,
             }
