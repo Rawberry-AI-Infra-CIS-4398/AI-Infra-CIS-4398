@@ -105,7 +105,12 @@ Use the returned `id` in `POST /chat` with the same user header:
 ```
 
 `/chat` always returns `text/event-stream` (SSE). It sends `status` events:
-`received`, `generating`, then `completed` or `failed`. Between those statuses,
+`received`, `generating`, then `completed` or `failed`. Every status and delta event
+includes integer `elapsed_ms`: elapsed server time since the chat handler started,
+including turn preparation and generation. It excludes request validation and network
+transit, is measured with a monotonic clock, and is not stored in the database.
+The frontend can run its own timer for a continuously updating display.
+Between those statuses,
 `delta` events carry answer text as Gemini generates it. Append each `delta` to
 the displayed answer; chunk boundaries may split words and do not necessarily
 match individual tokens.

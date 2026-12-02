@@ -30,6 +30,37 @@ def sse_events(text):
     return events
 
 
+@pytest.mark.parametrize('fail', [False, True])
+def test_elapsed_time_covers_preparation_and_all_stream_events(setup, monkeypatch, fail):
+    _, llm, service, client, body = setup
+    clock = [10.0]
+    monkeypatch.setattr('app.api.routes.perf_counter', lambda: clock[0])
+    prepare = service.prepare_turn
+
+    def timed_prepare(*args):
+        clock[0] += 0.25
+        return prepare(*args)
+
+    def timed_stream(*args, **kwargs):
+        clock[0] += 0.5
+        yield 'Hello'
+        clock[0] += 0.5
+        if fail:
+            raise RuntimeError('Provider failed')
+        yield ' world'
+
+    monkeypatch.setattr(service, 'prepare_turn', timed_prepare)
+    llm.stream_reply.side_effect = timed_stream
+    events = sse_events(client.post('/chat', json=body).text)
+    times = [event['elapsed_ms'] for _, event in events]
+    assert all(isinstance(value, int) and value >= 0 for value in times)
+    assert times == sorted(times)
+    assert times[:2] == [250, 250]
+    assert times[2] == 750
+    assert times[-1] == 1250
+    assert events[-1][1]['status'] == ('failed' if fail else 'completed')
+
+
 @pytest.fixture
 def setup(monkeypatch):
     store = InMemoryStore()
