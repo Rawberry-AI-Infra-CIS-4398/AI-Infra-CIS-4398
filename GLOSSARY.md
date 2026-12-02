@@ -25,6 +25,8 @@ RAWBerry answers questions using source documents from the conversation's corpus
 **Retrieval match**: A percentage describing how closely the best retrieved passage matches the current question. It does not estimate answer correctness or whether the answer is supported.
 _Avoid_: Model confidence, answer confidence
 
-**Direct quote coverage**: The percentage of factual answer lines RAWBerry verifies as complete, direct quotations of the retrieved passages. RAWBerry shows matching source sentences beside differently worded answer lines so readers can assess the evidence. Paraphrases and possible contradictions require human review.
+**Claim support**: The estimated percentage of factual answer lines supported by the retrieved passages. The model assesses each claim and RAWBerry checks the quoted evidence against the passage. Swagger shows the quote and its location for review.
+
+**Direct quote coverage**: The percentage of factual answer lines RAWBerry verifies as complete, direct quotations of the retrieved passages. RAWBerry retains this calculation in the API and saved history.
 
 **Source citation**: A reference to a passage supplied as document context for an answer, including its document identity and available page and extracted text line range. It does not establish that the passage supports every claim in the answer.

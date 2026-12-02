@@ -9,6 +9,12 @@
     answer_differs_from_source_quote: 'The answer wording differs from the source sentence.',
   };
 
+  const assessments = {
+    supported: 'Supported by the quoted passage.',
+    insufficient: 'The checked quote provides insufficient support for this claim.',
+    contradicted: 'The quoted passage conflicts with this claim.',
+  };
+
   function appendText(parent, tag, value) {
     const element = document.createElement(tag);
     element.textContent = value;
@@ -24,11 +30,14 @@
     for (const claim of claims) {
       const item = document.createElement('li');
       appendText(item, 'p', claim.text);
-      if (!claim.verified) {
-        appendText(item, 'p', reasons[claim.reason] ?? 'Unverified.').className = 'rawberry-claim-reason';
+      const source = claim.source_quote ?? claim.citation;
+      const explanation = (source && assessments[claim.support_status]) ?? reasons[claim.reason];
+      if (explanation || !claim.verified) {
+        appendText(item, 'p', explanation ?? 'Unverified.').className = 'rawberry-claim-reason';
       }
-      if (claim.source_quote) appendText(item, 'blockquote', claim.source_quote.quote);
-      const source = claim.citation ?? claim.source_quote;
+      if (claim.source_quote && claim.source_quote.quote !== claim.text) {
+        appendText(item, 'blockquote', claim.source_quote.quote);
+      }
       if (source) {
         const location = source.page_number
           ? source.filename + ' · PDF page ' + source.page_number
@@ -74,16 +83,17 @@
     const support = response.answer_support;
     const labels = [
       Number.isInteger(retrieval) ? `Retrieval match: ${retrieval}%` : 'Retrieval match: unavailable',
-      support
-        ? `Direct quote coverage: ${support.percent}% · ${support.verified_claims} of ${support.total_claims} claims verified`
-        : 'Direct quote coverage: Unavailable',
+      Number.isInteger(support?.claim_support_percent)
+        ? `Claim support: ${support.claim_support_percent}% · ${support.supported_claims} of ${support.total_claims} claims supported`
+        : 'Claim support: Unavailable',
     ];
 
     const scores = document.createElement('div');
     scores.className = 'rawberry-chat-summary';
-    for (const label of labels) {
+    for (const [index, label] of labels.entries()) {
       const line = document.createElement('p');
-      appendText(line, 'strong', label);
+      const value = appendText(line, 'strong', label);
+      if (index === 1) value.title = 'Model estimate based on quotes checked against retrieved passages.';
       scores.append(line);
     }
     renderClaims(scores, support?.claims);

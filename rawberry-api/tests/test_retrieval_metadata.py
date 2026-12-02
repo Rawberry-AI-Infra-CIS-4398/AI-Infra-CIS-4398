@@ -131,9 +131,9 @@ def test_answer_support_is_hidden_from_deltas_and_saved_with_citations(store):
     claims = ['The registry code is PINE-724.', 'Dr. Tan keeps the registry.', 'The registry uses PINE-724.']
     answer_text = '\n\n'.join(claims) + '\n'
     proposals = json.dumps([
-        {'line': 1, 'source': 1, 'quote': claims[0]},
-        {'line': 3, 'source': 1, 'quote': claims[1]},
-        {'line': 5, 'source': 1, 'quote': claims[0]},
+        {'line': 1, 'source': 1, 'quote': claims[0], 'assessment': 'supported'},
+        {'line': 3, 'source': 1, 'quote': claims[1], 'assessment': 'supported'},
+        {'line': 5, 'source': 1, 'quote': claims[0], 'assessment': 'supported'},
     ])
     llm = MagicMock()
     llm.stream_reply.return_value = iter([
@@ -154,6 +154,7 @@ def test_answer_support_is_hidden_from_deltas_and_saved_with_citations(store):
         assert EVIDENCE_MARKER not in response.text
         score = answer['answer_support']
         assert (score['percent'], score['verified_claims'], score['total_claims']) == (67, 2, 3)
+        assert (score['claim_support_percent'], score['supported_claims']) == (100, 3)
         assert [(claim['line'], claim['text'], claim['verified']) for claim in score['claims']] == [
             (1, claims[0], True), (3, claims[1], True), (5, claims[2], False),
         ]
@@ -161,6 +162,7 @@ def test_answer_support_is_hidden_from_deltas_and_saved_with_citations(store):
         assert score['claims'][2]['citation'] is None
         assert score['claims'][2]['source_quote'] == {**answer['sources'][0], 'quote': claims[0]}
         assert score['claims'][2]['reason'] == 'answer_differs_from_source_quote'
+        assert score['claims'][2]['support_status'] == 'supported'
         assert client.put(f'/conversations/{identifier}/shares', json={'user_ids': ['bob']}).status_code == 200
 
     llm.stream_reply.assert_called_once()

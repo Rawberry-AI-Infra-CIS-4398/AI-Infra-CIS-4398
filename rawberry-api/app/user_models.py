@@ -97,13 +97,19 @@ class VerifiedCitation(SourceCitation):
     quote: str = Field(description="Complete sentence checked against the retrieved passage after whitespace normalization.")
 
 
+ClaimSupportStatus = Literal["supported", "insufficient", "contradicted"]
+
+
 class ClaimSupport(BaseModel):
     line: int = Field(ge=1)
     text: str
+    support_status: ClaimSupportStatus | None = Field(
+        default=None, description="Estimated support based on the model assessment and checked source sentence.",
+    )
     verified: bool
     citation: VerifiedCitation | None = None
     source_quote: VerifiedCitation | None = Field(
-        default=None, description="A proposed quote that matches the retrieved passage but differs from the answer line.",
+        default=None, description="A checked source quote accompanying the claim separately from the exact-match citation.",
     )
     reason: Literal[
         "no_quote_proposed", "no_matching_complete_sentence", "answer_differs_from_source_quote",
@@ -113,6 +119,8 @@ class ClaimSupport(BaseModel):
 class AnswerSupport(BaseModel):
     percent: int = Field(ge=0, le=100)
     verified_claims: int = Field(ge=0)
+    claim_support_percent: int | None = Field(default=None, ge=0, le=100)
+    supported_claims: int | None = Field(default=None, ge=0)
     total_claims: int = Field(ge=1)
     claims: list[ClaimSupport]
 
@@ -142,7 +150,7 @@ class MessageRecord(BaseModel):
     retrieval_match_percent: int | None = None
     sources: list[SourceCitation] = Field(default_factory=list)
     answer_support: AnswerSupport | None = Field(
-        default=None, description="Direct quote coverage. Null when verification is unavailable.",
+        default=None, description="Claim support estimates and exact quote coverage. Null when unavailable.",
     )
     id: str
     turn_id: str

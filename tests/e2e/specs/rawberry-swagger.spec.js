@@ -46,7 +46,7 @@ async function execute(page, method, path, { user, id, body, files, domain, stat
   if (claim) {
     const item = operation.locator('.rawberry-claims > li').first();
     await expect(item.locator('p').first()).toHaveText(claim.text);
-    await expect(item.locator('.rawberry-claim-reason')).toHaveText('The answer wording differs from the source sentence.');
+    await expect(item.locator('.rawberry-claim-reason')).toHaveText('Supported by the quoted passage.');
     await expect(item.locator('blockquote')).toHaveText(claim.quote);
     await expect(item.locator('cite')).toHaveText(claim.filename);
   }
@@ -159,7 +159,7 @@ print(json.dumps([base64.b64encode(sample).decode() for sample in samples]))
   }
 });
 
-test('Swagger displays direct quote coverage and preserves a source quote alongside a paraphrase', async ({ page }) => {
+test('Swagger shows claim support for a paraphrase with a checked source quote', async ({ page }) => {
   const user = `swagger-citations-${randomUUID()}`;
   const text = `Registry marker ${user} is PINE-724.`;
   await page.goto('/docs');
@@ -172,7 +172,7 @@ test('Swagger displays direct quote coverage and preserves a source quote alongs
   });
   const answer = await execute(page, 'POST', '/chat', {
     user, body: { conversation_id: id, message: text },
-    scores: ['Retrieval match: 100%', 'Direct quote coverage: 100% · 1 of 1 claims verified'],
+    scores: ['Retrieval match: 100%', 'Claim support: 100% · 1 of 1 claims supported'],
   });
   expect(answer.retrieval_match_percent).toBe(100);
   expect(answer.sources).toContainEqual({
@@ -181,11 +181,12 @@ test('Swagger displays direct quote coverage and preserves a source quote alongs
   });
   const paraphrase = await execute(page, 'POST', '/chat', {
     user, body: { conversation_id: id, message: text.slice(0, -1) },
-    scores: ['Retrieval match: 100%', 'Direct quote coverage: 0% · 0 of 1 claims verified'],
+    scores: ['Retrieval match: 100%', 'Claim support: 100% · 1 of 1 claims supported'],
     claim: { text: 'The code is PINE-724.', quote: text, filename: user + '.txt' },
   });
+  expect(paraphrase.answer_support).toMatchObject({ percent: 0, claim_support_percent: 100 });
   expect(paraphrase.answer_support.claims[0]).toMatchObject({
-    verified: false, citation: null, reason: 'answer_differs_from_source_quote',
+    verified: false, citation: null, reason: 'answer_differs_from_source_quote', support_status: 'supported',
     source_quote: { document_id: uploaded[0].document_id, quote: text },
   });
   const history = await execute(page, 'GET', '/conversations/{conversation_id}/messages', { user, id });
@@ -197,7 +198,7 @@ test('Swagger displays direct quote coverage and preserves a source quote alongs
 
   const unsupported = await execute(page, 'POST', '/chat', {
     user, body: { conversation_id: id, message: text.toUpperCase() },
-    scores: ['Retrieval match: 100%', 'Direct quote coverage: Unavailable'],
+    scores: ['Retrieval match: 100%', 'Claim support: Unavailable'],
   });
   expect(unsupported.answer_support).toBeNull();
 });

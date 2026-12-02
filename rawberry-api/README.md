@@ -137,29 +137,30 @@ Multiple passages can reference the same document. This is a context
 list, not a list of verified supporting claims. Earlier conversation context is not
 included in the current score or source list.
 
-`answer_support` measures direct quote coverage. The server divides the number
-of verified factual answer lines by the total number of factual answer lines
-and rounds to a whole percentage. Gemini proposes citations in a trailing
-section of the same response. The server withholds that section from the
-visible reply and checks each proposal against the retrieved passage it cites.
-A line verifies only if it matches the proposed quote and a complete sentence
-in that passage after whitespace normalization. Uncited factual lines count
-toward the total. Paraphrases and possible contradictions require human review.
+Swagger displays **Claim support** immediately below **Retrieval match**.
+Claim support is `claim_support_percent`, the percentage of factual answer lines
+judged supported, rounded to a whole percentage. Paraphrases qualify when a
+complete quote checks out against the retrieved passage and Gemini assesses it
+as supporting the whole claim. Digit-written values in the answer must also
+appear in the quote. Claims with conflicting, missing, or insufficient evidence
+count toward the total and receive zero credit. This is a model estimate.
 
-Swagger displays **Direct quote coverage** immediately below **Retrieval match**.
-An available score includes `percent`, `verified_claims`, `total_claims`,
-and `claims`. Each claim has its visible `line` number, `text`, and `verified`
-status. A verified line includes a `citation` with the retrieved source metadata
-and the complete `quote`. When a proposed quote matches the passage and the
-answer uses different wording, `source_quote` carries that sentence and its
-location. Swagger shows it alongside the answer, and the line stays unverified.
-For each unverified line, `reason` records whether a quote was omitted, the
-proposal failed the complete-sentence check, or the answer used different wording.
-Older saved claims may have `null` for the new fields.
+Gemini proposes evidence and assessments in a trailing section of the same
+streamed response. RAWBerry keeps that section out of the visible reply and
+checks each complete quote against its cited passage after normalizing whitespace.
+Each claim has a `support_status`, and Swagger displays the checked source
+sentence with the filename and PDF page when available.
 
-A completed answer can still have `answer_support: null` (**Unavailable**) when
-there are no factual claims, no retrieved passages, or missing or malformed
-evidence. A valid check that verifies zero claims displays **0%**.
+The existing `answer_support.percent` and `verified_claims` fields measure exact
+quote coverage. A `citation` accompanies a match between the answer and a
+complete source sentence. The `source_quote` field carries a separately checked
+quote when its wording differs. The `reason` field preserves the outcome of the
+exact quote check.
+
+A completed answer may show **Unavailable** when there are no factual claims,
+no retrieved passages, or the evidence or assessments are unavailable. A valid
+check with no supported claims displays **0%**. Older turns keep their exact
+quote scores and show Claim support as unavailable.
 
 ```json
 {

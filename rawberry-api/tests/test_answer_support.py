@@ -55,6 +55,47 @@ def test_missing_proposal_and_legacy_claim_use_distinct_metadata():
     assert legacy.source_quote is None and legacy.reason is None
 
 
+@pytest.mark.parametrize('claim,source,quote,assessment,expected', [
+    ('There are 25 patients in the registry.', 1, 'The registry lists 25 patients.', 'supported', 'supported'),
+    ('There are 24 patients in the registry.', 1, 'The registry lists 25 patients.', 'supported', 'insufficient'),
+    ('There are 24 patients in the registry.', 1, 'The registry lists 25 patients.', 'contradicted', 'contradicted'),
+    ('The registry is online.', 1, 'The registry lists 25 patients.', 'insufficient', 'insufficient'),
+    ('There are 25 patients in the registry.', 9, 'The registry lists 25 patients.', 'supported', 'insufficient'),
+    ('There are 25 patients in the registry.', 1, 'lists 25 patients.', 'supported', 'insufficient'),
+])
+def test_claim_support_requires_a_checked_quote_and_a_positive_assessment(claim, source, quote, assessment, expected):
+    evidence = json.dumps([{'line': 1, 'source': source, 'quote': quote, 'assessment': assessment}])
+    score = score_answer(claim, [evidence], [SOURCE])
+    assert score.percent == 0
+    assert score.claims[0].support_status == expected
+    assert score.supported_claims == (1 if expected == 'supported' else 0)
+    assert score.claim_support_percent == (100 if expected == 'supported' else 0)
+
+
+def test_a_conflicting_quote_takes_precedence_over_a_supporting_quote():
+    claim = 'The registry lists 25 patients.'
+    conflict = 'The registry lists 24 patients.'
+    conflicting_source = SOURCE.model_copy(update={'excerpt': conflict})
+    evidence = json.dumps([
+        {'line': 1, 'source': 1, 'quote': claim, 'assessment': 'supported'},
+        {'line': 1, 'source': 2, 'quote': conflict, 'assessment': 'contradicted'},
+    ])
+    score = score_answer(claim, [evidence], [SOURCE, conflicting_source])
+    assert score.percent == 100
+    assert score.claim_support_percent == 0
+    assert score.claims[0].support_status == 'contradicted'
+    assert score.claims[0].source_quote.quote == conflict
+
+
+def test_old_evidence_has_no_claim_support_estimate():
+    claim = 'The registry lists 25 patients.'
+    evidence = json.dumps([{'line': 1, 'source': 1, 'quote': claim}])
+    score = score_answer(claim, [evidence], [SOURCE])
+    assert score.percent == 100
+    assert score.claim_support_percent is None
+    assert score.claims[0].support_status is None
+
+
 @pytest.mark.parametrize('trailer,expected', [
     ('', None),
     ('<RAWBERRY_EVI', None),

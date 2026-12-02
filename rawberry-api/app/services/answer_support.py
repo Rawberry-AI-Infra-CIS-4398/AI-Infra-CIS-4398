@@ -2,6 +2,7 @@
 import json
 import re
 from collections.abc import Iterator
+from decimal import Decimal
 
 from app.user_models import AnswerSupport, ClaimSupport, SourceCitation, VerifiedCitation
 
@@ -18,6 +19,9 @@ EVIDENCE_INSTRUCTION = (
     'Each entry must have "line" (the 1-based visible line number, counting blank lines), '
     '"source" (the 1-based position in Document sources), and "quote" (the complete verbatim sentence). '
     'For each factual line, propose a relevant complete source sentence even if the visible answer uses different wording. '
+    'Include "assessment": "supported" only when the quoted sentence backs the whole factual line, including '
+    'its names, dates, numbers, and qualifications. Use "insufficient" for partial or ambiguous evidence, '
+    'or "contradicted" and cite the conflicting sentence when a passage explicitly disagrees with the claim. '
     'Use [] when there are no proposed citations. Output nothing after the JSON.'
 )
 
@@ -65,6 +69,15 @@ def _complete_sentences(excerpt: str) -> set[str]:
     return sentences
 
 
+_NUMERAL = re.compile(r'\b\d+(?:,\d{3})*(?:\.\d+)?\b')
+# Keep conflicts visible when the model supplies both supporting and conflicting quotes.
+_ASSESSMENT_PRIORITY = {'insufficient': 0, 'supported': 1, 'contradicted': 2}
+
+
+def _numerals(text: str) -> set[Decimal]:
+    return {Decimal(number.replace(',', '')) for number in _NUMERAL.findall(text)}
+
+
 def score_answer(reply: str, evidence: list[str], sources: list[SourceCitation]) -> AnswerSupport | None:
     if not sources or not evidence:
         return None
@@ -86,6 +99,8 @@ def score_answer(reply: str, evidence: list[str], sources: list[SourceCitation])
     verified = {}
     source_quotes = {}
     proposed_lines = set()
+    assessed_quotes = {}
+    has_assessments = not proposals
     for proposal in proposals:
         if (not isinstance(proposal, dict)
                 or type(proposal.get('line')) is not int
@@ -94,17 +109,30 @@ def score_answer(reply: str, evidence: list[str], sources: list[SourceCitation])
             return None
         line = proposal['line']
         source = proposal['source']
-        if line not in claims or line in verified:
+        if line not in claims:
             continue
         proposed_lines.add(line)
+        assessment = proposal.get('assessment')
+        if not isinstance(assessment, str) or assessment not in _ASSESSMENT_PRIORITY:
+            assessment = None
+        has_assessments |= assessment is not None
+
         quote = ' '.join(proposal['quote'].split())
         if not 1 <= source <= len(sources) or quote not in sentences[source - 1]:
             continue
         citation = VerifiedCitation(**sources[source - 1].model_dump(), quote=quote)
         if quote == claims[line]:
-            verified[line] = citation
+            verified.setdefault(line, citation)
         else:
             source_quotes.setdefault(line, citation)
+
+        if assessment is not None:
+            # A positive judgment still needs the claim's digit-written values in the quote.
+            if assessment == 'supported' and not _numerals(claims[line]) <= _numerals(quote):
+                assessment = 'insufficient'
+            previous = assessed_quotes.get(line)
+            if previous is None or _ASSESSMENT_PRIORITY[assessment] > _ASSESSMENT_PRIORITY[previous[0]]:
+                assessed_quotes[line] = (assessment, citation)
 
     results = []
     for line, text in claims.items():
@@ -119,12 +147,22 @@ def score_answer(reply: str, evidence: list[str], sources: list[SourceCitation])
                 reason = 'no_matching_complete_sentence'
             else:
                 reason = 'no_quote_proposed'
+        status = None
+        if line in assessed_quotes:
+            status, assessed_quote = assessed_quotes[line]
+            source_quote = assessed_quote if assessed_quote != citation else None
+        elif has_assessments:
+            status = 'insufficient'
         results.append(ClaimSupport(line=line, text=text, verified=citation is not None,
-                                    citation=citation, source_quote=source_quote, reason=reason))
+                                    citation=citation, source_quote=source_quote, reason=reason,
+                                    support_status=status))
 
+    supported = sum(result.support_status == 'supported' for result in results)
     return AnswerSupport(
         percent=round(100 * len(verified) / len(claims)),
         verified_claims=len(verified),
+        claim_support_percent=round(100 * supported / len(claims)) if has_assessments else None,
+        supported_claims=supported if has_assessments else None,
         total_claims=len(claims),
         claims=results,
     )
