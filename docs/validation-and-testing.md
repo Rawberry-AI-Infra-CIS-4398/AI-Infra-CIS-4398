@@ -157,7 +157,7 @@ If port 8000 is occupied, set `RAWBERRY_DEMO_PORT` for both the demo and Playwri
 | Sharing | In RAWBerry `/docs`, use the owner's ID to `PUT /conversations/{id}/shares` with `{"user_ids":["demo-recipient"]}`. Read `GET /shared/{id}` as the recipient. Clear the list and repeat the recipient read to show the `404`. The API supports recipient permissions. Shareable URLs have no route in this build. |
 | Document processing | Use the developer key to upload synthetic PDF, DOCX, and TXT files to the medical and education corpora. Check the chunk count and ask a question in the matching conversation domain. The Swagger rehearsal verifies both upload routes and corpus isolation. |
 
-## Retrieval match, answer support, and source citations in Swagger
+## Retrieval match, direct quote coverage, and source citations in Swagger
 
 After applying the database migration and starting the updated API, open `/docs`.
 Upload a short TXT or PDF using `POST /uploadedu` and `X-Developer-Key`, create an
@@ -171,9 +171,11 @@ one blank line. Documents without extraction maps return null line ranges.
 These ranges are extracted text locations, not printed PDF line labels.
 Use a complete uploaded sentence as the question for a 100% retrieval match.
 The local demo returns that sentence verbatim with a verified citation. Check
-that **Answer support: 100% · 1 of 1 claims verified** appears directly below
-**Retrieval match**. Inspect the `delta` events to confirm they carry only the
-visible answer. The completed event contains the score and verified citation.
+that **Direct quote coverage: 100% · 1 of 1 claims verified** appears directly
+below **Retrieval match**. The Swagger test also checks a paraphrase with a valid
+source quote. Expect **0%**, the full source sentence, and an explanation that
+the answer wording differs. Inspect the `delta` events for the visible answer.
+The completed event carries the score, claim details, and source locations.
 
 Read `/conversations/{conversation_id}/messages`, then share the conversation and
 read `/shared/{conversation_id}` as the recipient. Assistant metadata must match

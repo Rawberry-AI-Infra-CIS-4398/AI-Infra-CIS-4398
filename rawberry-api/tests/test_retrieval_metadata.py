@@ -128,11 +128,12 @@ def test_answer_support_migration_preserves_prior_turns_and_is_repeatable(databa
 
 
 def test_answer_support_is_hidden_from_deltas_and_saved_with_citations(store):
-    claims = ['The registry code is PINE-724.', 'Dr. Tan keeps the registry.', 'The registry is online.']
+    claims = ['The registry code is PINE-724.', 'Dr. Tan keeps the registry.', 'The registry uses PINE-724.']
     answer_text = '\n\n'.join(claims) + '\n'
     proposals = json.dumps([
         {'line': 1, 'source': 1, 'quote': claims[0]},
         {'line': 3, 'source': 1, 'quote': claims[1]},
+        {'line': 5, 'source': 1, 'quote': claims[0]},
     ])
     llm = MagicMock()
     llm.stream_reply.return_value = iter([
@@ -158,6 +159,8 @@ def test_answer_support_is_hidden_from_deltas_and_saved_with_citations(store):
         ]
         assert score['claims'][0]['citation'] == {**answer['sources'][0], 'quote': claims[0]}
         assert score['claims'][2]['citation'] is None
+        assert score['claims'][2]['source_quote'] == {**answer['sources'][0], 'quote': claims[0]}
+        assert score['claims'][2]['reason'] == 'answer_differs_from_source_quote'
         assert client.put(f'/conversations/{identifier}/shares', json={'user_ids': ['bob']}).status_code == 200
 
     llm.stream_reply.assert_called_once()

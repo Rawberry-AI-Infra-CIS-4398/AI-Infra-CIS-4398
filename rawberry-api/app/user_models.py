@@ -94,7 +94,7 @@ class RetrievalMetadata(BaseModel):
 
 
 class VerifiedCitation(SourceCitation):
-    quote: str = Field(description="Complete matching sentence with normalized whitespace.")
+    quote: str = Field(description="Complete sentence checked against the retrieved passage after whitespace normalization.")
 
 
 class ClaimSupport(BaseModel):
@@ -102,6 +102,12 @@ class ClaimSupport(BaseModel):
     text: str
     verified: bool
     citation: VerifiedCitation | None = None
+    source_quote: VerifiedCitation | None = Field(
+        default=None, description="A proposed quote that matches the retrieved passage but differs from the answer line.",
+    )
+    reason: Literal[
+        "no_quote_proposed", "no_matching_complete_sentence", "answer_differs_from_source_quote",
+    ] | None = None
 
 
 class AnswerSupport(BaseModel):

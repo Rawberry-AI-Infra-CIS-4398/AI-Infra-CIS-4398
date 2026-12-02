@@ -9,7 +9,7 @@ test.use({
   storageState: { cookies: [], origins: [] },
 });
 
-async function execute(page, method, path, { user, id, body, files, domain, status = 200, scores } = {}) {
+async function execute(page, method, path, { user, id, body, files, domain, status = 200, scores, claim } = {}) {
   const operation = page.locator(`.opblock-${method.toLowerCase()}`).filter({
     has: page.locator(`.opblock-summary-path[data-path="${path}"]`),
   });
@@ -43,6 +43,13 @@ async function execute(page, method, path, { user, id, body, files, domain, stat
   expect(response.status(), `${method} ${path}`).toBe(status);
   await expect(operation.locator('.live-responses-table .response-col_status').last()).toHaveText(new RegExp(`^${status}\\b`));
   if (scores) await expect(operation.locator('.rawberry-chat-summary > p')).toHaveText(scores);
+  if (claim) {
+    const item = operation.locator('.rawberry-claims > li').first();
+    await expect(item.locator('p').first()).toHaveText(claim.text);
+    await expect(item.locator('.rawberry-claim-reason')).toHaveText('The answer wording differs from the source sentence.');
+    await expect(item.locator('blockquote')).toHaveText(claim.quote);
+    await expect(item.locator('cite')).toHaveText(claim.filename);
+  }
   await summary.click();
   return method === 'POST' && path === '/chat'
     ? readChatResult(response)
@@ -152,7 +159,7 @@ print(json.dumps([base64.b64encode(sample).decode() for sample in samples]))
   }
 });
 
-test('Swagger displays answer support under retrieval match and history saves the same score', async ({ page }) => {
+test('Swagger displays direct quote coverage and preserves a source quote alongside a paraphrase', async ({ page }) => {
   const user = `swagger-citations-${randomUUID()}`;
   const text = `Registry marker ${user} is PINE-724.`;
   await page.goto('/docs');
@@ -165,14 +172,24 @@ test('Swagger displays answer support under retrieval match and history saves th
   });
   const answer = await execute(page, 'POST', '/chat', {
     user, body: { conversation_id: id, message: text },
-    scores: ['Retrieval match: 100%', 'Answer support: 100% · 1 of 1 claims verified'],
+    scores: ['Retrieval match: 100%', 'Direct quote coverage: 100% · 1 of 1 claims verified'],
   });
   expect(answer.retrieval_match_percent).toBe(100);
   expect(answer.sources).toContainEqual({
     document_id: uploaded[0].document_id, filename: `${user}.txt`, page_number: null,
     chunk_index: 0, excerpt: text, source_start_line: 1, source_end_line: 1,
   });
+  const paraphrase = await execute(page, 'POST', '/chat', {
+    user, body: { conversation_id: id, message: text.slice(0, -1) },
+    scores: ['Retrieval match: 100%', 'Direct quote coverage: 0% · 0 of 1 claims verified'],
+    claim: { text: 'The code is PINE-724.', quote: text, filename: user + '.txt' },
+  });
+  expect(paraphrase.answer_support.claims[0]).toMatchObject({
+    verified: false, citation: null, reason: 'answer_differs_from_source_quote',
+    source_quote: { document_id: uploaded[0].document_id, quote: text },
+  });
   const history = await execute(page, 'GET', '/conversations/{conversation_id}/messages', { user, id });
+  expect(history[3].answer_support).toEqual(paraphrase.answer_support);
   expect(history[1].sources).toEqual(answer.sources);
   expect(history[1].retrieval_match_percent).toBe(100);
   expect(history[1].answer_support).toEqual(answer.answer_support);
@@ -180,7 +197,7 @@ test('Swagger displays answer support under retrieval match and history saves th
 
   const unsupported = await execute(page, 'POST', '/chat', {
     user, body: { conversation_id: id, message: text.toUpperCase() },
-    scores: ['Retrieval match: 100%', 'Answer support: Unavailable'],
+    scores: ['Retrieval match: 100%', 'Direct quote coverage: Unavailable'],
   });
   expect(unsupported.answer_support).toBeNull();
 });

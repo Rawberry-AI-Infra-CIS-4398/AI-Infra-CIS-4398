@@ -17,14 +17,20 @@ from app.services.gemini_service import MockChatClient
 
 class DemoChatClient(MockChatClient):
     def generate_reply(self, message, *, system_instruction=None):
-        # The Swagger citation scenario submits its uploaded sentence as the question.
+        # A trailing period selects the exact quote for the Swagger citation scenario.
         context, separator, question = message.rpartition('\nQuestion: ')
         if separator:
             sources = json.loads(context.rsplit('Document sources (JSON):\n', 1)[1])
             for index, source in enumerate(sources, 1):
-                if question == source['excerpt'] and question.endswith('.'):
-                    citation = {'line': 1, 'source': index, 'quote': question}
-                    return f'{question}\n{EVIDENCE_MARKER}\n{json.dumps([citation])}'
+                quote = source['excerpt']
+                if question == quote and quote.endswith('.'):
+                    reply = quote
+                elif quote.startswith('Registry marker ') and question == quote.removesuffix('.'):
+                    reply = 'The code is ' + quote.rsplit(' is ', 1)[1]
+                else:
+                    continue
+                citation = {'line': 1, 'source': index, 'quote': quote}
+                return f'{reply}\n{EVIDENCE_MARKER}\n{json.dumps([citation])}'
         return super().generate_reply(message, system_instruction=system_instruction)
 
 

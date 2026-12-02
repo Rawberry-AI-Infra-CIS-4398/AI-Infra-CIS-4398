@@ -13,11 +13,11 @@ NOT_ENOUGH_EVIDENCE_REPLY = (
 EVIDENCE_INSTRUCTION = (
     'When giving a factual answer, use plain text with exactly one factual statement per line. '
     'Use no headings, bullets, surrounding quotation marks, or inline citations. '
-    'When a complete sentence from a passage directly answers the question, use it verbatim. '
+    'Answer concisely. Use a full source sentence verbatim when it answers the question clearly. '
     f'After the visible answer, write {EVIDENCE_MARKER} on its own line followed by a JSON array. '
     'Each entry must have "line" (the 1-based visible line number, counting blank lines), '
     '"source" (the 1-based position in Document sources), and "quote" (the complete verbatim sentence). '
-    'Propose entries only when the quoted sentence is the same text as the visible statement. '
+    'For each factual line, propose a relevant complete source sentence even if the visible answer uses different wording. '
     'Use [] when there are no proposed citations. Output nothing after the JSON.'
 )
 
@@ -84,6 +84,8 @@ def score_answer(reply: str, evidence: list[str], sources: list[SourceCitation])
 
     sentences = [_complete_sentences(source.excerpt) for source in sources]
     verified = {}
+    source_quotes = {}
+    proposed_lines = set()
     for proposal in proposals:
         if (not isinstance(proposal, dict)
                 or type(proposal.get('line')) is not int
@@ -92,17 +94,37 @@ def score_answer(reply: str, evidence: list[str], sources: list[SourceCitation])
             return None
         line = proposal['line']
         source = proposal['source']
+        if line not in claims or line in verified:
+            continue
+        proposed_lines.add(line)
         quote = ' '.join(proposal['quote'].split())
-        if (line not in verified and claims.get(line) == quote
-                and 1 <= source <= len(sources) and quote in sentences[source - 1]):
-            verified[line] = VerifiedCitation(**sources[source - 1].model_dump(), quote=quote)
+        if not 1 <= source <= len(sources) or quote not in sentences[source - 1]:
+            continue
+        citation = VerifiedCitation(**sources[source - 1].model_dump(), quote=quote)
+        if quote == claims[line]:
+            verified[line] = citation
+        else:
+            source_quotes.setdefault(line, citation)
+
+    results = []
+    for line, text in claims.items():
+        citation = verified.get(line)
+        source_quote = None
+        reason = None
+        if citation is None:
+            source_quote = source_quotes.get(line)
+            if source_quote is not None:
+                reason = 'answer_differs_from_source_quote'
+            elif line in proposed_lines:
+                reason = 'no_matching_complete_sentence'
+            else:
+                reason = 'no_quote_proposed'
+        results.append(ClaimSupport(line=line, text=text, verified=citation is not None,
+                                    citation=citation, source_quote=source_quote, reason=reason))
 
     return AnswerSupport(
         percent=round(100 * len(verified) / len(claims)),
         verified_claims=len(verified),
         total_claims=len(claims),
-        claims=[
-            ClaimSupport(line=line, text=text, verified=line in verified, citation=verified.get(line))
-            for line, text in claims.items()
-        ],
+        claims=results,
     )

@@ -146,14 +146,20 @@ A line verifies only if it matches the proposed quote and a complete sentence
 in that passage after whitespace normalization. Uncited factual lines count
 toward the total. Paraphrases and possible contradictions require human review.
 
-Swagger displays **Answer support** immediately below **Retrieval match**.
+Swagger displays **Direct quote coverage** immediately below **Retrieval match**.
 An available score includes `percent`, `verified_claims`, `total_claims`,
-and `claims`. Each claim has its visible `line` number, `text`, `verified`
-status, and a `citation` (the retrieved source metadata plus the verified
-`quote`, or `null`). A completed answer can still have
-`answer_support: null` (**Unavailable**) when there are no factual claims, no
-retrieved passages, or missing or malformed evidence. A valid check that
-verifies zero claims displays **0%**.
+and `claims`. Each claim has its visible `line` number, `text`, and `verified`
+status. A verified line includes a `citation` with the retrieved source metadata
+and the complete `quote`. When a proposed quote matches the passage and the
+answer uses different wording, `source_quote` carries that sentence and its
+location. Swagger shows it alongside the answer, and the line stays unverified.
+For each unverified line, `reason` records whether a quote was omitted, the
+proposal failed the complete-sentence check, or the answer used different wording.
+Older saved claims may have `null` for the new fields.
+
+A completed answer can still have `answer_support: null` (**Unavailable**) when
+there are no factual claims, no retrieved passages, or missing or malformed
+evidence. A valid check that verifies zero claims displays **0%**.
 
 ```json
 {

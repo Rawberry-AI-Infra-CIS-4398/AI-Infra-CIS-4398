@@ -3,7 +3,7 @@ import json
 import pytest
 
 from app.services.answer_support import EVIDENCE_MARKER, NOT_ENOUGH_EVIDENCE_REPLY, score_answer, visible_deltas
-from app.user_models import SourceCitation
+from app.user_models import ClaimSupport, SourceCitation
 
 EXCERPT = 'The registry lists 25 patients. Dr. Tan keeps the registry. The second register is'
 SOURCE = SourceCitation(document_id='registry', filename='registry.txt', chunk_index=0, excerpt=EXCERPT)
@@ -25,7 +25,34 @@ def test_mismatches_do_not_verify(claim, source, quote):
     assert support.percent == 0
     assert support.total_claims == 1
     assert not support.claims[0].verified
-    assert support.claims[0].citation is None
+    result = support.claims[0]
+    assert result.citation is None
+    if source == 1 and quote in {'The registry lists 25 patients.', 'Dr. Tan keeps the registry.'}:
+        assert result.source_quote.model_dump() == {**SOURCE.model_dump(), 'quote': quote}
+        assert result.reason == 'answer_differs_from_source_quote'
+    else:
+        assert result.source_quote is None
+        assert result.reason == 'no_matching_complete_sentence'
+
+
+def test_an_exact_later_proposal_takes_precedence_over_a_differently_worded_quote():
+    claim = 'The registry lists 25 patients.'
+    evidence = json.dumps([
+        {'line': 1, 'source': 1, 'quote': 'Dr. Tan keeps the registry.'},
+        {'line': 1, 'source': 1, 'quote': claim},
+    ])
+    score = score_answer(claim, [evidence], [SOURCE])
+    assert score.percent == 100
+    assert score.claims[0].citation.quote == claim
+    assert score.claims[0].source_quote is None and score.claims[0].reason is None
+
+
+def test_missing_proposal_and_legacy_claim_use_distinct_metadata():
+    claim = 'The registry lists 25 patients.'
+    result = score_answer(claim, ['[]'], [SOURCE]).claims[0]
+    assert result.reason == 'no_quote_proposed'
+    legacy = ClaimSupport.model_validate({'line': 1, 'text': claim, 'verified': False, 'citation': None})
+    assert legacy.source_quote is None and legacy.reason is None
 
 
 @pytest.mark.parametrize('trailer,expected', [
