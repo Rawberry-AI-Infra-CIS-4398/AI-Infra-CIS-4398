@@ -120,3 +120,5 @@ class ConversationTimeline(BaseModel):
     created_at: datetime
     updated_at: datetime
     events: list[TimelineEvent]
+    has_more: bool = False
+    next_after_ordinal: int | None = None

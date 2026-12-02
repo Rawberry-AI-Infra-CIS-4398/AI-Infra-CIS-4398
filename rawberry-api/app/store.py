@@ -195,10 +195,18 @@ class InMemoryStore:
             return {'conversation': deepcopy(conversation),
                     'messages': messages_from_turns(deepcopy(self._turns[conversation_id]))}
     
-    def _build_timeline(self, conversation_id: str, conversation: dict[str, Any]) -> dict[str, Any]:
-        events = [{'type': 'session_created', 'occurred_at': conversation['created_at']}]
+    def _build_timeline(self, conversation_id: str, conversation: dict[str, Any],
+                        limit: int, after_ordinal: int) -> dict[str, Any]:
         # Ordinals start at 1, matching chat_turn.ordinal in PostgreSQL.
-        for ordinal, turn in enumerate(self._turns[conversation_id], start=1):
+        numbered = [(ordinal, turn) for ordinal, turn in enumerate(self._turns[conversation_id], start=1)
+                    if ordinal > after_ordinal]
+        page = numbered[:limit]
+        has_more = len(numbered) > limit
+
+        events = []
+        if after_ordinal == 0:
+            events.append({'type': 'session_created', 'occurred_at': conversation['created_at']})
+        for ordinal, turn in page:
             events.append({
                 'type': 'turn',
                 'occurred_at': turn['created_at'],
@@ -209,14 +217,17 @@ class InMemoryStore:
                 'reply_preview': turn['reply'][:300] if turn['reply'] is not None else None,
                 'completed_at': turn['completed_at'],
             })
-        return deepcopy({**conversation, 'events': events})
+        return deepcopy({**conversation, 'events': events, 'has_more': has_more,
+                         'next_after_ordinal': page[-1][0] if has_more else None})
 
-    def get_conversation_timeline(self, user_id: str, conversation_id: str) -> dict[str, Any]:
+    def get_conversation_timeline(self, user_id: str, conversation_id: str,
+                                  limit: int = 50, after_ordinal: int = 0) -> dict[str, Any]:
         with self._lock:
             conversation = self._owned_conversation(user_id, conversation_id)
-            return self._build_timeline(conversation_id, conversation)
+            return self._build_timeline(conversation_id, conversation, limit, after_ordinal)
 
-    def get_shared_timeline(self, user_id: str, conversation_id: str) -> dict[str, Any]:
+    def get_shared_timeline(self, user_id: str, conversation_id: str,
+                            limit: int = 50, after_ordinal: int = 0) -> dict[str, Any]:
         with self._lock:
             conversation = self._shared_conversation(user_id, conversation_id)
-            return self._build_timeline(conversation_id, conversation)
+            return self._build_timeline(conversation_id, conversation, limit, after_ordinal)
