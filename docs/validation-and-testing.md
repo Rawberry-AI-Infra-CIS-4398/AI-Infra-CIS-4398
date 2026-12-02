@@ -162,7 +162,7 @@ If port 8000 is occupied, set `RAWBERRY_DEMO_PORT` for both the demo and Playwri
 After applying the database migration and starting the updated API, open `/docs`.
 Upload a short TXT or PDF using `POST /uploadedu` and `X-Developer-Key`, create an
 education conversation with `X-User-ID`, and send its ID and a question to `/chat`.
-Check `retrieval_match_percent` and `sources`: filenames and IDs must match the
+Check `retrieval_match_percent` and `retrieved_sources`. Filenames and IDs must match the
 upload, PDF pages use their original page numbers, and TXT/DOCX pages are null.
 Check `source_start_line` and `source_end_line` against the extracted passage: they
 are inclusive and start at 1, restarting per PDF page. A five-line passage with

@@ -46,28 +46,28 @@ def test_citations_and_match_survive_history_sharing_and_restart(store, stream):
         identifier = conversation(client)
         answer = payload(ask(client, identifier, 'zebra migration patterns'), stream)
         assert answer['retrieval_match_percent'] == 100
-        assert answer['sources'][0] == {
+        assert answer['retrieved_sources'][0] == {
             'document_id': docs['lesson.pdf'], 'filename': 'lesson.pdf', 'page_number': 2,
-            'chunk_index': 1, 'excerpt': 'zebra migration patterns',
+            'chunk_index': 1, 'excerpt': 'zebra migration patterns', 'citation_id': 1, 'authors': [],
             'source_start_line': 1, 'source_end_line': 1,
         }
-        assert {s['filename'] for s in answer['sources']} == {'lesson.pdf', 'lesson.txt'}
-        assert next(s for s in answer['sources'] if s['filename'] == 'lesson.txt')['page_number'] is None
+        assert {s['filename'] for s in answer['retrieved_sources']} == {'lesson.pdf', 'lesson.txt'}
+        assert next(s for s in answer['retrieved_sources'] if s['filename'] == 'lesson.txt')['page_number'] is None
         client.put(f'/conversations/{identifier}/shares', json={'user_ids': ['bob']})
         for message in client.get(f'/conversations/{identifier}/messages').json():
             if message['role'] == 'assistant':
-                assert message['sources'] == answer['sources']
+                assert message['retrieved_sources'] == answer['retrieved_sources']
                 assert message['retrieval_match_percent'] == 100
             else:
-                assert message['sources'] == [] and message['retrieval_match_percent'] is None
+                assert message['retrieved_sources'] == [] and message['retrieval_match_percent'] is None
         # No new matches: history must not be presented as freshly retrieved evidence.
         followup = payload(ask(client, identifier, 'qxvplkj'), stream)
-        assert followup['retrieval_match_percent'] is None and followup['sources'] == []
+        assert followup['retrieval_match_percent'] is None and followup['retrieved_sources'] == []
 
     restarted = PostgresRepository(store._database_url) if isinstance(store, PostgresRepository) else store
     with TestClient(create_app(store=restarted), headers={'X-User-ID': 'alice'}) as client:
         history = client.get(f'/conversations/{identifier}/messages').json()
-        assert history[1]['sources'] == answer['sources']
+        assert history[1]['retrieved_sources'] == answer['retrieved_sources']
         assert history[1]['retrieval_match_percent'] == 100
         shared = client.get(f'/shared/{identifier}', headers={'X-User-ID': 'bob'})
         assert shared.json()['messages'] == history
@@ -88,8 +88,8 @@ def test_percentage_uses_best_passage_and_retains_all_supplied_sources():
     with TestClient(app, headers={'X-User-ID': 'alice'}) as client:
         response = payload(ask(client, conversation(client)), stream=False)
     assert response['retrieval_match_percent'] == 73
-    assert [s['excerpt'] for s in response['sources']] == ['first', 'second']
-    assert all(source['excerpt'] in llm.generate_reply.call_args.args[0] for source in response['sources'])
+    assert [s['excerpt'] for s in response['retrieved_sources']] == ['first', 'second']
+    assert all(source['excerpt'] in llm.generate_reply.call_args.args[0] for source in response['retrieved_sources'])
 
 
 def test_forward_migration_preserves_old_turns_and_is_repeatable(database_url):
@@ -106,7 +106,7 @@ def test_forward_migration_preserves_old_turns_and_is_repeatable(database_url):
     repository.check_ready()
     saved = repository.list_messages('alice', identifier)[1]
     assert saved['content'] == 'Existing answer'
-    assert saved['retrieval_match_percent'] is None and saved['sources'] == []
+    assert saved['retrieval_match_percent'] is None and saved['retrieved_sources'] == []
 
 
 def test_answer_support_migration_preserves_prior_turns_and_is_repeatable(database_url):
@@ -158,9 +158,9 @@ def test_answer_support_is_hidden_from_deltas_and_saved_with_citations(store):
         assert [(claim['line'], claim['text'], claim['verified']) for claim in score['claims']] == [
             (1, claims[0], True), (3, claims[1], True), (5, claims[2], False),
         ]
-        assert score['claims'][0]['citation'] == {**answer['sources'][0], 'quote': claims[0]}
+        assert score['claims'][0]['citation'] == {**answer['retrieved_sources'][0], 'quote': claims[0]}
         assert score['claims'][2]['citation'] is None
-        assert score['claims'][2]['source_quote'] == {**answer['sources'][0], 'quote': claims[0]}
+        assert score['claims'][2]['source_quote'] == {**answer['retrieved_sources'][0], 'quote': claims[0]}
         assert score['claims'][2]['reason'] == 'answer_differs_from_source_quote'
         assert score['claims'][2]['support_status'] == 'supported'
         assert client.put(f'/conversations/{identifier}/shares', json={'user_ids': ['bob']}).status_code == 200
@@ -189,14 +189,14 @@ def test_citation_lines_refer_to_extracted_source_before_cleaning(
                                files=[('files', (name, raw, 'application/octet-stream'))])
         assert uploaded.status_code == 201
         identifier = conversation(client)
-        source = payload(ask(client, identifier, 'zebra migration patterns'), stream=False)['sources'][0]
+        source = payload(ask(client, identifier, 'zebra migration patterns'), stream=False)['retrieved_sources'][0]
         assert source['document_id'] == uploaded.json()[0]['document_id']
         assert source['page_number'] == expected_page
         assert source['source_start_line'] == first_line
         assert source['source_end_line'] == last_line
         assert source['excerpt'] == excerpt
         saved = client.get(f'/conversations/{identifier}/messages').json()[1]
-        assert saved['sources'][0] == source
+        assert saved['retrieved_sources'][0] == source
 
 
 def test_legacy_document_returns_null_line_ranges(store):
@@ -210,7 +210,7 @@ def test_legacy_document_returns_null_line_ranges(store):
         dict(document_id=identifier, chunk_index=0, page_number=None, text='zebra', status='pending'),
     ])])
     with TestClient(create_app(store=store), headers={'X-User-ID': 'alice'}) as client:
-        source = payload(ask(client, conversation(client), 'zebra'), stream=False)['sources'][0]
+        source = payload(ask(client, conversation(client), 'zebra'), stream=False)['retrieved_sources'][0]
     assert source['excerpt'] == 'zebra'
     assert source['source_start_line'] is None and source['source_end_line'] is None
 
@@ -229,7 +229,7 @@ def test_uploaded_filename_and_pdf_position_reach_model_despite_embedded_labels(
         ])
         assert uploaded.status_code == 201
         answer = payload(ask(client, conversation(client), 'Cornwallis deputy'), stream)
-    source = answer['sources'][0]
+    source = answer['retrieved_sources'][0]
     assert source['filename'] == 'Ch. 5 Brinkley 14.pdf'
     assert source['page_number'] == 1
     prompt = llm.generate_reply.call_args.args[0]
@@ -239,3 +239,47 @@ def test_uploaded_filename_and_pdf_position_reach_model_despite_embedded_labels(
     assert 'bri38559_ch05_130-161.indd Page 130' in metadata[0]['excerpt']
     assert 'copy the filename exactly from the source metadata' in prompt
     assert 'Do not substitute filenames or printed page labels found inside excerpts' in prompt
+
+
+
+def test_history_keeps_citations_saved_by_main(store):
+    cited = {
+        'citation_id': 1, 'document_id': 'legacy-doc', 'filename': 'legacy.txt',
+        'authors': ['Test Author'], 'page_number': None, 'passage': 'A saved citation.',
+    }
+    with TestClient(create_app(store=store), headers={'X-User-ID': 'alice'}) as client:
+        identifier = conversation(client)
+        turn = store.start_turn('alice', identifier, 'A question')
+        store.finish_turn('alice', identifier, turn['id'], 'An answer. [1]', [cited])
+        assert client.put(f'/conversations/{identifier}/shares', json={'user_ids': ['bob']}).status_code == 200
+        history = client.get(f'/conversations/{identifier}/messages').json()
+        assert history[-1]['sources'] == [cited]
+        assert history[-1]['retrieved_sources'] == []
+        assert client.get(f'/shared/{identifier}', headers={'X-User-ID': 'bob'}).json()['messages'] == history
+
+
+def test_retrieved_chunk_cannot_verify_a_sentence_clipped_at_its_start(store):
+    from uuid import uuid4
+
+    from app.ingestion import split_pages
+    from app.services.answer_support import score_answer
+    from app.user_models import DocumentRecord, SourceCitation
+
+    identifier = str(uuid4())
+    # The overlap puts the second chunk's start inside the original negated sentence.
+    text = ('a ' * 385 + 'There is no evidence that Captain Adams fired first. A separate sentence follows.'
+            + ' appendix' * 110)
+    chunks = split_pages([(None, text)], identifier)
+    assert chunks[1].text.startswith('Adams fired first. A separate sentence follows.')
+    document = DocumentRecord(id=identifier, user_id='corpus:education', filename='record.txt',
+                              file_type='.txt', size_bytes=len(text))
+    store.save_documents('corpus:education', [(document.model_dump(), text.encode(),
+                                              [chunk.model_dump() for chunk in chunks])])
+    match = next(chunk for chunk in store.search_chat_chunks('alice', 'Adams fired first', 'education')
+                 if chunk['chunk_index'] == 1)
+    assert match['starts_page'] is False
+    source = SourceCitation(**match, excerpt=match['text'])
+    for quote, expected in [('Adams fired first.', 0), ('A separate sentence follows.', 100)]:
+        evidence = json.dumps([{'line': 1, 'source': 1, 'quote': quote, 'assessment': 'supported'}])
+        score = score_answer(quote, [evidence], [source])
+        assert score.percent == score.claim_support_percent == expected

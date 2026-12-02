@@ -69,19 +69,21 @@ class InMemoryStore:
             document['id']: document
             for document in self.list_documents(corpus_owner(domain)) + documents
         }
-        enriched_chunks = [
-            {
-                **chunk,
-                'filename': source_documents[chunk['document_id']]['filename'],
-                **source_line_range(chunk, source_documents[chunk['document_id']].get('metadata') or {}),
-            }
-            for chunk in corpus_chunks + personal_chunks
-        ]
-        matches = search_owned_chunks(
-            user_id, enriched_chunks, query, limit
-        )
-        matches.sort(key=lambda chunk: chunk['similarity'], reverse=True)
-        return matches[:limit]
+        chunks = corpus_chunks + personal_chunks
+        first_chunks = {}
+        for chunk in chunks:
+            key = (chunk['document_id'], chunk.get('page_number'))
+            first_chunks[key] = min(chunk['chunk_index'], first_chunks.get(key, chunk['chunk_index']))
+        matches = search_owned_chunks(user_id, chunks, query, limit)
+        for match in matches:
+            document = source_documents[match['document_id']]
+            metadata = document.get('metadata') or {}
+            source = metadata.get('medical') or metadata.get('education') or {}
+            key = (match['document_id'], match.get('page_number'))
+            match.update(filename=document['filename'], authors=source.get('authors', []),
+                         starts_page=match['chunk_index'] == first_chunks[key],
+                         **source_line_range(match, metadata))
+        return matches
 
     def get_system_prompt(self, user_id: str) -> str:
         with self._lock:
@@ -145,7 +147,7 @@ class InMemoryStore:
             return {**deepcopy(turn), 'history': history, 'domain': conversation['domain']}
 
     def finish_turn(self, user_id: str, conversation_id: str, turn_id: str, reply: str | None,
-                    *, retrieval_match_percent: int | None = None, sources: list[dict[str, Any]] | None = None,
+                    sources: list[dict[str, Any]] | None = None, *, retrieval_match_percent: int | None = None,
                     answer_support: dict[str, Any] | None = None) -> None:
         with self._lock:
             conversation = self._owned_conversation(user_id, conversation_id)

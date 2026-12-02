@@ -59,13 +59,18 @@ def test_missing_proposal_and_legacy_claim_use_distinct_metadata():
     ('There are 25 patients in the registry.', 1, 'The registry lists 25 patients.', 'supported', 'supported'),
     ('There are 24 patients in the registry.', 1, 'The registry lists 25 patients.', 'supported', 'insufficient'),
     ('There are 24 patients in the registry.', 1, 'The registry lists 25 patients.', 'contradicted', 'contradicted'),
+    ('The container holds 50mL.', 1, 'The container holds 5mL.', 'supported', 'insufficient'),
+    ('The temperature was 5 °C.', 1, 'The temperature was -5 °C.', 'supported', 'insufficient'),
+    ('The reading was −.5°C.', 1, 'The reading was 0.5 °C.', 'supported', 'insufficient'),
+    ('The container held 5mL.', 1, 'The container holds 5 mL.', 'supported', 'supported'),
     ('The registry is online.', 1, 'The registry lists 25 patients.', 'insufficient', 'insufficient'),
     ('There are 25 patients in the registry.', 9, 'The registry lists 25 patients.', 'supported', 'insufficient'),
     ('There are 25 patients in the registry.', 1, 'lists 25 patients.', 'supported', 'insufficient'),
 ])
 def test_claim_support_requires_a_checked_quote_and_a_positive_assessment(claim, source, quote, assessment, expected):
     evidence = json.dumps([{'line': 1, 'source': source, 'quote': quote, 'assessment': assessment}])
-    score = score_answer(claim, [evidence], [SOURCE])
+    passage = SOURCE if 'registry' in claim else SOURCE.model_copy(update={'excerpt': quote})
+    score = score_answer(claim, [evidence], [passage])
     assert score.percent == 0
     assert score.claims[0].support_status == expected
     assert score.supported_claims == (1 if expected == 'supported' else 0)
@@ -128,3 +133,16 @@ def test_evidence_stays_hidden_at_every_marker_chunk_boundary():
         assert next(visible) == 'The answer.\n'
         assert list(visible) == []
         assert ''.join(evidence) == '[]'
+
+
+
+@pytest.mark.parametrize('reply', [
+    'The registry lists 25 patients. [1]',
+    'The registry lists 25 patients [1].',
+])
+def test_inline_citation_does_not_enter_claim_text(reply):
+    sentence = 'The registry lists 25 patients.'
+    evidence = json.dumps([{'line': 1, 'source': 1, 'quote': sentence, 'assessment': 'supported'}])
+    score = score_answer(reply, [evidence], [SOURCE])
+    assert score.claim_support_percent == score.percent == 100
+    assert score.claims[0].text == sentence

@@ -6,6 +6,10 @@ from decimal import Decimal
 
 from app.user_models import AnswerSupport, ClaimSupport, SourceCitation, VerifiedCitation
 
+INLINE_CITATION = re.compile(r'\[\s*([0-9]+(?:\s*,\s*[0-9]+)*)\s*\]')
+_TRAILING_CITATIONS = re.compile(
+    r'(?:[ \t]+' + INLINE_CITATION.pattern + r')+\s*(?P<punctuation>[.!?]?)\s*$'
+)
 EVIDENCE_MARKER = '<RAWBERRY_EVIDENCE>'
 NOT_ENOUGH_EVIDENCE_REPLY = (
     'There is not enough context in the seeded database and available documents to answer this question.'
@@ -13,7 +17,7 @@ NOT_ENOUGH_EVIDENCE_REPLY = (
 
 EVIDENCE_INSTRUCTION = (
     'When giving a factual answer, use plain text with exactly one factual statement per line. '
-    'Use no headings, bullets, surrounding quotation marks, or inline citations. '
+    'Use no headings, bullets, or surrounding quotation marks. End cited lines with supplied labels such as [1]. '
     'Answer concisely. Use a full source sentence verbatim when it answers the question clearly. '
     f'After the visible answer, write {EVIDENCE_MARKER} on its own line followed by a JSON array. '
     'Each entry must have "line" (the 1-based visible line number, counting blank lines), '
@@ -53,7 +57,7 @@ def visible_deltas(stream: Iterator[str], evidence: list[str]) -> Iterator[str]:
         yield pending
 
 
-def _complete_sentences(excerpt: str) -> set[str]:
+def _complete_sentences(excerpt: str, *, starts_page: bool = True) -> set[str]:
     # shortcut: punctuation and common abbreviations approximate sentence boundaries,
     # upgrade if extracted passages require language-aware sentence segmentation.
     text = ' '.join(excerpt.split())
@@ -61,21 +65,23 @@ def _complete_sentences(excerpt: str) -> set[str]:
     start = 0
     for end in _SENTENCE_END.finditer(text):
         sentence = text[start:end.end()].strip()
-        if end.end() < len(text) and _ABBREVIATION.search(sentence):
+        if _ABBREVIATION.search(sentence):
             continue
-        if any(char.isalnum() for char in sentence):
+        # Overlapping chunks can begin mid-sentence. A page start or an
+        # earlier terminator inside this excerpt establishes a left boundary.
+        if (starts_page or start > 0) and any(char.isalnum() for char in sentence):
             sentences.add(sentence)
         start = end.end()
     return sentences
 
 
-_NUMERAL = re.compile(r'\b\d+(?:,\d{3})*(?:\.\d+)?\b')
+_NUMERAL = re.compile(r'(?<![\d.])(?:(?<!\w)[+\-−])?(?:\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)')
 # Keep conflicts visible when the model supplies both supporting and conflicting quotes.
 _ASSESSMENT_PRIORITY = {'insufficient': 0, 'supported': 1, 'contradicted': 2}
 
 
 def _numerals(text: str) -> set[Decimal]:
-    return {Decimal(number.replace(',', '')) for number in _NUMERAL.findall(text)}
+    return {Decimal(number.replace(',', '').replace('−', '-')) for number in _NUMERAL.findall(text)}
 
 
 def score_answer(reply: str, evidence: list[str], sources: list[SourceCitation]) -> AnswerSupport | None:
@@ -83,7 +89,8 @@ def score_answer(reply: str, evidence: list[str], sources: list[SourceCitation])
         return None
     claims = {}
     for line, text in enumerate(reply.split('\n'), 1):
-        claim = ' '.join(text.split())
+        # The citation label links to evidence and is not part of the claim.
+        claim = ' '.join(_TRAILING_CITATIONS.sub(r'\g<punctuation>', text).split())
         if claim and claim != NOT_ENOUGH_EVIDENCE_REPLY and not claim.endswith('?'):
             claims[line] = claim
     if not claims:
@@ -95,7 +102,12 @@ def score_answer(reply: str, evidence: list[str], sources: list[SourceCitation])
     if not isinstance(proposals, list):
         return None
 
-    sentences = [_complete_sentences(source.excerpt) for source in sources]
+    sentences = [
+        _complete_sentences(source.excerpt, starts_page=(
+            source.starts_page if source.starts_page is not None else source.chunk_index == 0
+        ))
+        for source in sources
+    ]
     verified = {}
     source_quotes = {}
     proposed_lines = set()

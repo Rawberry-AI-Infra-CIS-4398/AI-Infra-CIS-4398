@@ -175,9 +175,14 @@ test('Swagger shows claim support for a paraphrase with a checked source quote',
     scores: ['Retrieval match: 100%', 'Claim support: 100% · 1 of 1 claims supported'],
   });
   expect(answer.retrieval_match_percent).toBe(100);
-  expect(answer.sources).toContainEqual({
+  expect(answer.reply).toContain('[1].');
+  expect(answer.sources).toEqual([{
+    citation_id: 1, document_id: uploaded[0].document_id, filename: user + '.txt',
+    authors: [], page_number: null, passage: text,
+  }]);
+  expect(answer.retrieved_sources).toContainEqual({
     document_id: uploaded[0].document_id, filename: `${user}.txt`, page_number: null,
-    chunk_index: 0, excerpt: text, source_start_line: 1, source_end_line: 1,
+    chunk_index: 0, excerpt: text, source_start_line: 1, source_end_line: 1, citation_id: 1, authors: [],
   });
   const paraphrase = await execute(page, 'POST', '/chat', {
     user, body: { conversation_id: id, message: text.slice(0, -1) },
@@ -192,6 +197,7 @@ test('Swagger shows claim support for a paraphrase with a checked source quote',
   const history = await execute(page, 'GET', '/conversations/{conversation_id}/messages', { user, id });
   expect(history[3].answer_support).toEqual(paraphrase.answer_support);
   expect(history[1].sources).toEqual(answer.sources);
+  expect(history[1].retrieved_sources).toEqual(answer.retrieved_sources);
   expect(history[1].retrieval_match_percent).toBe(100);
   expect(history[1].answer_support).toEqual(answer.answer_support);
   expect(answer.answer_support).toMatchObject({ percent: 100, verified_claims: 1, total_claims: 1 });

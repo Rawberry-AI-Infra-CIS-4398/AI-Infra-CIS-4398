@@ -31,6 +31,37 @@ def sse_events(text):
     return events
 
 
+@pytest.mark.parametrize('fail', [False, True])
+def test_elapsed_time_covers_preparation_and_all_stream_events(setup, monkeypatch, fail):
+    _, llm, service, client, body = setup
+    clock = [10.0]
+    monkeypatch.setattr('app.api.routes.perf_counter', lambda: clock[0])
+    prepare = service.prepare_turn
+
+    def timed_prepare(*args):
+        clock[0] += 0.25
+        return prepare(*args)
+
+    def timed_stream(*args, **kwargs):
+        clock[0] += 0.5
+        yield 'Hello'
+        clock[0] += 0.5
+        if fail:
+            raise RuntimeError('Provider failed')
+        yield ' world'
+
+    monkeypatch.setattr(service, 'prepare_turn', timed_prepare)
+    llm.stream_reply.side_effect = timed_stream
+    events = sse_events(client.post('/chat', json=body).text)
+    times = [event['elapsed_ms'] for _, event in events]
+    assert all(isinstance(value, int) and value >= 0 for value in times)
+    assert times == sorted(times)
+    assert times[:2] == [250, 250]
+    assert times[2] == 750
+    assert times[-1] == 1250
+    assert events[-1][1]['status'] == ('failed' if fail else 'completed')
+
+
 @pytest.fixture
 def setup(monkeypatch):
     store = InMemoryStore()
@@ -38,8 +69,8 @@ def setup(monkeypatch):
         store,
         'search_chat_chunks',
         MagicMock(return_value=[
-            {'document_id': 'test-doc', 'filename': 'test.txt', 'chunk_index': 0,
-             'text': 'Test document context.', 'similarity': 0.9}
+            {'document_id': 'test-document', 'filename': 'notes.txt', 'chunk_index': 0,
+             'authors': ['Test Author'], 'text': 'Test document context.', 'similarity': 0.9}
         ]),
     )
     llm = MagicMock()
@@ -55,6 +86,9 @@ def setup(monkeypatch):
 
 def test_stream_deltas_match_completed_answer_and_saved_history(setup):
     store, llm, _, client, body = setup
+    llm.stream_reply.side_effect = lambda *args, **kwargs: iter(
+        ['Hello', ' world', '! [1]\n']
+    )
     response = client.post('/chat', json=body)
     assert response.status_code == 200
     assert response.headers['content-type'].startswith('text/event-stream')
@@ -65,11 +99,21 @@ def test_stream_deltas_match_completed_answer_and_saved_history(setup):
     assert len({event['request_id'] for _, event in events}) == 1
     deltas = [event for name, event in events if name == 'delta']
     answer = ''.join(event['delta'] for event in deltas)
-    assert answer == 'Hello world!\n'  # Spaces and newlines survive chunk boundaries.
+    assert answer == 'Hello world! [1]\n'  # Spaces and newlines survive chunk boundaries.
     completed = events[-1][1]['response']
     assert completed['reply'] == answer
+    expected_sources = [{
+        'citation_id': 1,
+        'document_id': 'test-document',
+        'filename': 'notes.txt',
+        'authors': ['Test Author'],
+        'page_number': None,
+        'passage': 'Test document context.',
+    }]
+    assert completed['sources'] == expected_sources
     assert all(event['conversation_id'] == body['conversation_id'] and event['turn_id'] == completed['turn_id'] for event in deltas)
     history = store.list_messages('alice', body['conversation_id'])
+    assert history[-1]['sources'] == expected_sources
     assert [(m['role'], m['content'], m['status']) for m in history] == [
         ('user', 'hello', 'completed'), ('assistant', answer, 'completed')]
     assert store.list_conversations('alice')[0]['description'] is not None

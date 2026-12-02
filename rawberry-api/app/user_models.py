@@ -60,6 +60,13 @@ class ChatRequest(RequestModel):
     conversation_id: UUID
     message: str = Field(min_length=1, max_length=20000)
 
+class ChatSource(BaseModel):
+    citation_id: int
+    document_id: str
+    filename: str
+    authors: list[str] = Field(default_factory=list)
+    page_number: int | None = None
+    passage: str
 
 class SourceCitation(BaseModel):
     """A retrieved passage supplied as context, not proof of answer correctness."""
@@ -72,6 +79,9 @@ class SourceCitation(BaseModel):
     )
     chunk_index: int = Field(ge=0)
     excerpt: str
+    citation_id: int | None = Field(default=None, ge=1)
+    authors: list[str] = Field(default_factory=list)
+    starts_page: bool | None = Field(default=None, exclude=True)
     source_start_line: int | None = Field(
         default=None, ge=1,
         description="First extracted text line covered by the passage (1-based, inclusive). PDF numbering restarts on each page; TXT/DOCX numbering spans the extracted document. Null when no source map is available.",
@@ -87,9 +97,9 @@ class RetrievalMetadata(BaseModel):
         default=None, ge=0, le=100,
         description="Highest current-query passage similarity as a whole percentage; not answer confidence. Null when no passages were retrieved or for older messages.",
     )
-    sources: list[SourceCitation] = Field(
-        default_factory=list,
-        description="All retrieved passages supplied for this question, in retrieval order. They are not verified supporting evidence.",
+    sources: list[ChatSource] = Field(default_factory=list, description="Sources cited by the visible answer.")
+    retrieved_sources: list[SourceCitation] = Field(
+        default_factory=list, description="All retrieved passages supplied for this question, in retrieval order.",
     )
 
 
@@ -134,6 +144,7 @@ class ChatResponse(RetrievalMetadata):
 
 class ChatStatusEvent(BaseModel):
     request_id: str
+    elapsed_ms: int = Field(default=0, ge=0)
     status: Literal["received", "generating", "completed", "failed"]
     message: str
     response: ChatResponse | None = None
@@ -141,14 +152,13 @@ class ChatStatusEvent(BaseModel):
 
 class ChatDeltaEvent(BaseModel):
     request_id: str
+    elapsed_ms: int = Field(default=0, ge=0)
     conversation_id: str
     turn_id: str
     delta: str
 
 
-class MessageRecord(BaseModel):
-    retrieval_match_percent: int | None = None
-    sources: list[SourceCitation] = Field(default_factory=list)
+class MessageRecord(RetrievalMetadata):
     answer_support: AnswerSupport | None = Field(
         default=None, description="Claim support estimates and exact quote coverage. Null when unavailable.",
     )

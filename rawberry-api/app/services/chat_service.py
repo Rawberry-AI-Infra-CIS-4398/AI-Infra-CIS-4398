@@ -3,14 +3,25 @@ import logging
 from collections.abc import Iterator
 
 from app.config import Settings, get_settings
+from app.conversation import source_fields
 from app.repository import Repository, StorageError, ConversationBusy, ResourceNotFound
 from app.services.answer_support import (
-    EVIDENCE_INSTRUCTION, NOT_ENOUGH_EVIDENCE_REPLY, score_answer, visible_deltas,
+    EVIDENCE_INSTRUCTION, INLINE_CITATION, NOT_ENOUGH_EVIDENCE_REPLY, score_answer, visible_deltas,
 )
 from app.services.gemini_service import GeminiChatClient, MockChatClient
 from app.user_models import ChatRequest, ChatResponse, SourceCitation
 
 logger = logging.getLogger(__name__)
+
+
+def _source_records(reply: str, sources: list[SourceCitation]) -> list[dict]:
+    cited = {label.strip().lstrip('0') for match in INLINE_CITATION.finditer(reply)
+             for label in match.group(1).split(',')}
+    return [
+        {**source.model_dump(), 'passage': source.excerpt, 'cited': str(source.citation_id) in cited}
+        for source in sources
+    ]
+
 
 class GenerationError(Exception):
     pass
@@ -41,7 +52,6 @@ class ChatService:
         completed = False
         try:
             message, system_instruction, sources, match_percent = self._generation_input(user_id, request, turn)
-            turn['sources'] = [source.model_dump() for source in sources]
             turn['retrieval_match_percent'] = match_percent
             parts = []
             evidence = []
@@ -63,6 +73,7 @@ class ChatService:
             if not reply.strip():
                 raise GenerationError('No answer text was generated.')
             support = score_answer(reply, evidence, sources)
+            turn['sources'] = _source_records(reply, sources)
             turn['answer_support'] = support.model_dump() if support is not None else None
             self.store.finish_turn(user_id, conversation_id, turn['id'], reply,
                                    retrieval_match_percent=match_percent,
@@ -101,11 +112,11 @@ class ChatService:
             if isinstance(exc, StorageError):
                 raise
             raise GenerationError() from exc
+        records = _source_records(reply, sources)
         response = ChatResponse(conversation_id=conversation_id, turn_id=turn['id'], reply=reply,
-                                retrieval_match_percent=match_percent, sources=sources, answer_support=support)
+                                retrieval_match_percent=match_percent, **source_fields(records), answer_support=support)
         self.store.finish_turn(user_id, conversation_id, turn['id'], reply,
-                               retrieval_match_percent=match_percent,
-                               sources=[source.model_dump() for source in sources],
+                               retrieval_match_percent=match_percent, sources=records,
                                answer_support=support.model_dump() if support is not None else None)
         return response
 
@@ -119,11 +130,11 @@ class ChatService:
             return None, None, [], None
 
         sources = [SourceCitation(
-            document_id=chunk['document_id'], filename=chunk['filename'],
-            page_number=chunk.get('page_number'), chunk_index=chunk['chunk_index'],
-            excerpt=chunk['text'], source_start_line=chunk.get('source_start_line'),
-            source_end_line=chunk.get('source_end_line'),
-        ) for chunk in chunks]
+            citation_id=number, document_id=chunk['document_id'], filename=chunk['filename'],
+            authors=chunk.get('authors', []), page_number=chunk.get('page_number'), chunk_index=chunk['chunk_index'],
+            starts_page=chunk.get('starts_page'), excerpt=chunk['text'],
+            source_start_line=chunk.get('source_start_line'), source_end_line=chunk.get('source_end_line'),
+        ) for number, chunk in enumerate(chunks, 1)]
         match_percent = round(100 * max(chunk['similarity'] for chunk in chunks))
         preferences = self.store.get_system_prompt(user_id)
         context = json.dumps([source.model_dump() for source in sources], ensure_ascii=False)

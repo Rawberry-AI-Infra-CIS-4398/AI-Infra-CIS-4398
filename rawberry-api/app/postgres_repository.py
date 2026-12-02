@@ -3,18 +3,19 @@
 Connections are scoped to an operation; uploads use one transaction for the batch.
 No DDL is run by the application. Apply rawberry-db/init/schema.sql and numbered migrations before startup.
 """
+import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-import json
 from typing import Any
-
-from app.repository import StorageError
-from app.retrieval import embeddings as embedding_types
-from app.retrieval.chunk_search import source_line_range
 from uuid import uuid4
 
+from psycopg.types.json import Jsonb
+
 from app.conversation import CONVERSATION_TTL_SECONDS, TURN_TIMEOUT_SECONDS, describe_exchange, messages_from_turns
-from app.repository import ConversationBusy, ResourceNotFound
+from app.corpora import corpus_owner
+from app.repository import ConversationBusy, ResourceNotFound, StorageError
+from app.retrieval import embeddings as embedding_types
+from app.retrieval.chunk_search import source_line_range
 from app.retrieval.embeddings import (
     EMBEDDING_DIMENSIONS,
     EMBEDDING_MODEL,
@@ -22,8 +23,8 @@ from app.retrieval.embeddings import (
     VertexEmbeddingProvider,
     validate_embedding,
 )
+
 REQUIRED_SCHEMA_VERSIONS = ('baseline_001', 'retrieval_metadata_002', 'answer_support_003')
-from app.corpora import corpus_owner
 
 
 class PostgresRepository:
@@ -76,8 +77,6 @@ class PostgresRepository:
         Files without extracted text (currently PDF/DOCX) remain pending. Return
         statuses in input order so the upload API reports actual indexing results.
         """
-        from psycopg.types.json import Jsonb
-
         # Generate all embeddings before writing any documents.
         vectors = []
         for _, _, chunks in documents:
@@ -211,20 +210,25 @@ class PostgresRepository:
             matches = connection.execute(
                 "WITH matches AS ("
                 "SELECT d.public_id::text AS document_id, c.chunk_index, c.page_number, "
-                "c.content AS text, c.processing_status AS status, c.id AS chunk_id, d.filename, d.metadata AS document_metadata, "
+                "c.content AS text, c.processing_status AS status, c.id AS chunk_id, c.doc_id, "
+                "d.filename, d.metadata AS document_metadata, "
                 "CASE WHEN vector_dims(e.vector) = %s THEN e.vector <=> %s::vector END AS distance "
                 "FROM embedding e JOIN chunk c ON c.id = e.chunk_id "
                 "JOIN document d ON d.id = c.doc_id "
                 "WHERE d.user_id = %s AND d.public_id IS NOT NULL AND e.model = %s "
                 "AND (%s::text IS NULL OR d.metadata->>'domain' = %s)) "
                 "SELECT document_id, filename, chunk_index, page_number, text, status, document_metadata, "
-                "LEAST(1.0, 1.0 - distance) AS similarity FROM matches "
-                "WHERE distance < 1.0 ORDER BY distance, chunk_id LIMIT %s",
+                "LEAST(1.0, 1.0 - distance) AS similarity, NOT EXISTS ("
+                "SELECT 1 FROM chunk previous WHERE previous.doc_id = m.doc_id "
+                "AND previous.page_number IS NOT DISTINCT FROM m.page_number "
+                "AND previous.chunk_index < m.chunk_index) AS starts_page "
+                "FROM matches m WHERE distance < 1.0 ORDER BY distance, chunk_id LIMIT %s",
                 (EMBEDDING_DIMENSIONS, vector, user_id, EMBEDDING_MODEL, domain, domain, limit),
             ).fetchall()
         for chunk in matches:
             metadata = chunk.pop('document_metadata', {}) or {}
-            chunk.update(source_line_range(chunk, metadata))
+            source = metadata.get('medical') or metadata.get('education') or {}
+            chunk.update(authors=source.get('authors', []), **source_line_range(chunk, metadata))
         return matches
 
     def get_system_prompt(self, user_id: str) -> str:
@@ -322,10 +326,8 @@ class PostgresRepository:
             return {**turn, 'history': list(reversed(history)), 'domain': domain}
 
     def finish_turn(self, user_id: str, conversation_id: str, turn_id: str, reply: str | None,
-                    *, retrieval_match_percent: int | None = None, sources: list[dict[str, Any]] | None = None,
+                    sources: list[dict[str, Any]] | None = None, *, retrieval_match_percent: int | None = None,
                     answer_support: dict[str, Any] | None = None) -> None:
-        from psycopg.types.json import Jsonb
-
         with self._connection() as connection:
             session_id = self._owned_conversation(connection, user_id, conversation_id)
             result = connection.execute(

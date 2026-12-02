@@ -94,6 +94,7 @@ def test_search_uses_query_embeddings_and_safe_sql_parameters(monkeypatch):
     for match in [personal_match, corpus_match]:
         expected_results.append({
             **{key: value for key, value in match.items() if key != 'document_metadata'},
+            'authors': [],
             'source_start_line': None,
             'source_end_line': None,
         })

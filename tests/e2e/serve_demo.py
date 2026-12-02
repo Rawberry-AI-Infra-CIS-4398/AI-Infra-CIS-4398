@@ -30,7 +30,7 @@ class DemoChatClient(MockChatClient):
                 else:
                     continue
                 citation = {'line': 1, 'source': index, 'quote': quote, 'assessment': 'supported'}
-                return f'{reply}\n{EVIDENCE_MARKER}\n{json.dumps([citation])}'
+                return f'{reply.removesuffix(".")} [{index}].\n{EVIDENCE_MARKER}\n{json.dumps([citation])}'
         return super().generate_reply(message, system_instruction=system_instruction)
 
 

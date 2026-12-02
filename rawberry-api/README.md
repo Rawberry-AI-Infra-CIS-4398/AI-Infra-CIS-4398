@@ -105,22 +105,30 @@ Use the returned `id` in `POST /chat` with the same user header:
 ```
 
 `/chat` always returns `text/event-stream` (SSE). It sends `status` events:
-`received`, `generating`, then `completed` or `failed`. Between those statuses,
+`received`, `generating`, then `completed` or `failed`. Every status and delta event
+includes integer `elapsed_ms`: elapsed server time since the chat handler started,
+including turn preparation and generation. It excludes request validation and network
+transit, is measured with a monotonic clock, and is not stored in the database.
+The frontend can run its own timer for a continuously updating display.
+Between those statuses,
 `delta` events carry answer text as Gemini generates it. Append each `delta` to
 the displayed answer; chunk boundaries may split words and do not necessarily
 match individual tokens.
 
 The completed status includes `conversation_id`, `turn_id`, `reply`,
-`retrieval_match_percent`, `sources`, and `answer_support` in its `response` object.
+`retrieval_match_percent`, `sources`, `retrieved_sources`, and `answer_support` in its `response` object.
 
 `retrieval_match_percent` is the highest current-question passage similarity multiplied
 by 100, rounded to the nearest whole percent (ties to even). It describes retrieval
 relevance, not model confidence, factual accuracy, or verified answer support. No
-retrieved passages means `null` and an empty `sources` list. The API streams an
+retrieved passages means `null` and empty source lists. The API streams an
 insufficient-context reply without calling Gemini.
 In-memory hash retrieval and PostgreSQL model embeddings can produce different scores.
 
-`sources` contains every retrieved passage supplied to the model (up to the existing
+`sources` lists the passages referenced by inline citations such as `[1]`.
+Each entry keeps the existing chat citation fields, including `citation_id`,
+`authors`, and `passage`. `retrieved_sources` lists every passage supplied to the
+model (up to the existing
 three-passage limit), in retrieval order. `filename` is exactly the uploaded filename,
 read from storage. The model receives these source labels beside the passages and is
 instructed to use them when asked about filenames and locations.
@@ -148,6 +156,8 @@ count toward the total and receive zero credit. This is a model estimate.
 Gemini proposes evidence and assessments in a trailing section of the same
 streamed response. RAWBerry keeps that section out of the visible reply and
 checks each complete quote against its cited passage after normalizing whitespace.
+A passage that starts mid-page can contain a clipped sentence. RAWBerry
+skips its first sentence candidate when it cannot establish the left boundary.
 Each claim has a `support_status`, and Swagger displays the checked source
 sentence with the filename and PDF page when available.
 
@@ -169,7 +179,8 @@ quote scores and show Claim support as unavailable.
   "reply": "The registry code is PINE-724.",
   "retrieval_match_percent": 83,
   "answer_support": null,
-  "sources": [{
+  "sources": [],
+  "retrieved_sources": [{
     "document_id": "550e8400-e29b-41d4-a716-446655440002",
     "filename": "registry.pdf",
     "page_number": 2,
@@ -183,9 +194,9 @@ quote scores and show Claim support as unavailable.
 
 The same fields appear in the stream's completed `response` and are saved with the
 answer for history and shared conversation reads. User messages and older assistant
-messages have `retrieval_match_percent: null`, `sources: []`, and
-`answer_support: null`. Saved source excerpts
-are snapshots of the supplied passages; history reads do not rerun retrieval.
+messages without retrieval metadata have `retrieval_match_percent: null` and
+`answer_support: null`. History preserves existing inline citations and returns
+saved retrieval snapshots when available, without rerunning retrieval.
 The stream reports progress and answer deltas; clients must inspect its final status
 event to determine success.
 

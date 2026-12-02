@@ -1,5 +1,6 @@
 import anyio
 import logging
+from time import perf_counter
 from typing import Annotated
 from uuid import UUID, uuid4
 
@@ -9,6 +10,7 @@ from fastapi import APIRouter, Depends, File, Form, Request, Response, UploadFil
 from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.concurrency import iterate_in_threadpool, run_in_threadpool
 
+from app.conversation import source_fields
 from app.corpora import corpus_owner, require_developer
 from app.models import HealthResponse, RootResponse, UploadErrorResponse, UploadResponse
 from app.repository import Repository, StorageError
@@ -258,8 +260,14 @@ def chat(request: ChatRequest, user_id: User, service: ChatService = Depends(get
     Append each delta event to the displayed answer. The completed status contains
     the full saved reply, claim assessments, and checked source quotes. A failed
     status marks an incomplete answer. Requires an owned conversation and
-    X-User-ID. The response is always text/event-stream.
+    X-User-ID. The response is always text/event-stream. Each event includes
+    elapsed_ms from handler entry, excluding network transit and validation.
     """
+    started_at = perf_counter()
+
+    def elapsed_ms() -> int:
+        return max(0, int((perf_counter() - started_at) * 1000))
+
     turn = service.prepare_turn(user_id, request)
     request_id = str(uuid4())
 
@@ -272,13 +280,14 @@ def chat(request: ChatRequest, user_id: User, service: ChatService = Depends(get
         parts = []
         try:
             for status, message in [('received', 'Your message was received.'), ('generating', 'Generating a response.')]:
-                yield _format_status_event(ChatStatusEvent(request_id=request_id, status=status, message=message))
+                yield _format_status_event(ChatStatusEvent(request_id=request_id, status=status, message=message,
+                                                           elapsed_ms=elapsed_ms()))
             try:
                 started = True
                 async for delta in iterate_in_threadpool(stream):
                     parts.append(delta)
                     event = ChatDeltaEvent(request_id=request_id, conversation_id=str(request.conversation_id),
-                                           turn_id=turn['id'], delta=delta)
+                                           turn_id=turn['id'], delta=delta, elapsed_ms=elapsed_ms())
                     yield f'event: delta\ndata: {event.model_dump_json()}\n\n'
             except Exception:
                 logger.exception(
@@ -286,16 +295,16 @@ def chat(request: ChatRequest, user_id: User, service: ChatService = Depends(get
                     request_id, request.conversation_id, turn['id'],
                 )
                 yield _format_status_event(ChatStatusEvent(request_id=request_id, status='failed',
-                                                           message='The response could not be generated.'))
+                                                           message='The response could not be generated.', elapsed_ms=elapsed_ms()))
                 return
             completed = True
             response = ChatResponse(conversation_id=str(request.conversation_id), turn_id=turn['id'],
                                     reply=''.join(parts),
                                     retrieval_match_percent=turn.get('retrieval_match_percent'),
-                                    sources=turn.get('sources', []),
+                                    **source_fields(turn.get('sources', [])),
                                     answer_support=turn.get('answer_support'))
             yield _format_status_event(ChatStatusEvent(request_id=request_id, status='completed',
-                                                       message='Response complete.', response=response))
+                                                       message='Response complete.', response=response, elapsed_ms=elapsed_ms()))
         finally:
             with anyio.CancelScope(shield=True):
                 await run_in_threadpool(stream.close)
