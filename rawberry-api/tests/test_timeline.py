@@ -9,12 +9,13 @@ rawberry-db/init/schema.sql. Never point it at production: tests write rows
 """
 import os
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app.main import create_app
+from app.conversation import CONVERSATION_TTL_SECONDS
 from app.repository import ResourceNotFound
 from app.store import InMemoryStore
 
@@ -164,6 +165,84 @@ def test_failed_turn_has_no_reply_preview(client, store, make_conversation, ids)
     assert event["prompt_preview"] == "This one fails"
     assert event["reply_preview"] is None
     assert event["completed_at"] is not None
+
+
+@pytest.mark.parametrize('reply', ['Finished answer', None])
+def test_pending_turn_refreshes_after_completion_or_failure(client, store, make_conversation, ids, reply):
+    conversation_id = make_conversation(_turns(1))
+    store.set_conversation_shares(ids['owner'], conversation_id, [ids['friend']])
+    turn = store.start_turn(ids['owner'], conversation_id, 'Still generating')
+
+    def read_events():
+        owner = owner_timeline(client, conversation_id, ids['owner'], after_ordinal=1)
+        shared = shared_timeline(client, conversation_id, ids['friend'], after_ordinal=1)
+        assert owner.status_code == shared.status_code == 200
+        assert owner.json()['events'] == shared.json()['events']
+        events = owner.json()['events']
+        assert len(events) == 1
+        event = events[0]
+        assert event['turn_id'] == turn['id']
+        assert event['ordinal'] == 2
+        assert event['prompt_preview'] == 'Still generating'
+        return event
+
+    pending = read_events()
+    assert pending['status'] == 'pending'
+    assert pending['reply_preview'] is None
+    assert pending['completed_at'] is None
+    # Reading a pending turn neither completes it nor releases its reservation.
+    assert read_events() == pending
+
+    store.finish_turn(ids['owner'], conversation_id, turn['id'], reply)
+    refreshed = read_events()
+    assert refreshed['status'] == ('completed' if reply is not None else 'failed')
+    assert refreshed['reply_preview'] == reply
+    assert refreshed['completed_at'] is not None
+
+
+@pytest.mark.parametrize('expired', [False, True])
+def test_owner_and_shared_timeline_enforce_inactivity_without_refreshing_it(
+        client, store, make_conversation, ids, expired):
+    conversation_id = make_conversation(_turns(1))
+    store.set_conversation_shares(ids['owner'], conversation_id, [ids['friend']])
+    # Test either side of the configured TTL without sleeps or a hard-coded retention period.
+    age = timedelta(seconds=CONVERSATION_TTL_SECONDS) + timedelta(hours=1 if expired else -1)
+    if isinstance(store, InMemoryStore):
+        original = store._conversations[conversation_id]['updated_at']
+        last_activity = store._now() - age
+        store._conversations[conversation_id]['updated_at'] = last_activity
+    else:
+        with store._connection() as connection:
+            original = connection.execute(
+                'SELECT updated_ts FROM chat_session WHERE public_id = %s',
+                (conversation_id,),
+            ).fetchone()['updated_ts']
+            last_activity = datetime.now(timezone.utc) - age
+            connection.execute('UPDATE chat_session SET updated_ts = %s WHERE public_id = %s',
+                               (last_activity, conversation_id))
+    try:
+        for after_ordinal in [0, 1]:
+            for response in [owner_timeline(client, conversation_id, ids['owner'], after_ordinal=after_ordinal),
+                             shared_timeline(client, conversation_id, ids['friend'], after_ordinal=after_ordinal)]:
+                assert response.status_code == (404 if expired else 200)
+                if expired:
+                    assert response.json()['error_code'] == 'NOT_FOUND'
+        if isinstance(store, InMemoryStore):
+            assert store._conversations[conversation_id]['updated_at'] == last_activity
+        else:
+            with store._connection() as connection:
+                assert connection.execute(
+                    'SELECT updated_ts FROM chat_session WHERE public_id = %s',
+                    (conversation_id,),
+                ).fetchone()['updated_ts'] == last_activity
+    finally:
+        # Restore activity so the existing fixture can delete the expired test conversation.
+        if isinstance(store, InMemoryStore):
+            store._conversations[conversation_id]['updated_at'] = original
+        else:
+            with store._connection() as connection:
+                connection.execute('UPDATE chat_session SET updated_ts = %s WHERE public_id = %s',
+                                   (original, conversation_id))
 
 
 # ----------------------------------------------------------------------

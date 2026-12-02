@@ -77,11 +77,13 @@ reject extra fields; identity belongs in the header, not the body.
 | `GET /conversations` | List the current user's non-expired conversations. |
 | `DELETE /conversations/{conversation_id}` | Permanently delete an owned conversation, its messages, and sharing access. |
 | `GET /conversations/{conversation_id}/messages` | Read the owner's saved conversation messages. |
+| `GET /conversations/{conversation_id}/timeline` | Read a paginated timeline of an owned conversation. |
 | `POST /chat` | Stream progress updates and Gemini answer chunks over SSE, then save the completed exchange. |
 | `PUT /conversations/{conversation_id}/shares` | Replace the users granted read-only access to an owned conversation. |
 | `GET /conversations/{conversation_id}/shares` | List users granted access to an owned conversation. |
 | `GET /shared` | List conversations shared with the current user. |
 | `GET /shared/{conversation_id}` | Read a conversation and its messages shared with the current user. |
+| `GET /shared/{conversation_id}/timeline` | Read a paginated timeline of a conversation shared with the current user. |
 | `GET /docs` | Open the interactive Swagger API documentation. |
 | `GET /redoc` | Open the ReDoc API reference. |
 | `GET /openapi.json` | Return the machine-readable OpenAPI specification. |
@@ -147,6 +149,39 @@ Each conversation uses its own history and retrieves sources from its selected
 shared corpus. Set response preferences using `PUT /me/system-prompt` with
 `{"prompt":"Keep answers concise."}`; an empty prompt clears them. Preferences
 apply to subsequent turns across the user's conversations.
+
+## Conversation timelines
+
+Use `GET /conversations/{conversation_id}/timeline` with the owner's `X-User-ID`,
+or `GET /shared/{conversation_id}/timeline` with a recipient's `X-User-ID` and an
+active sharing grant. Both return 404 for missing or expired conversations and
+for callers without the required access. Revoking sharing removes timeline access.
+These endpoints are read-only and do not extend the conversation's inactivity period.
+
+Both accept optional query parameters:
+
+| Parameter | Default | Meaning |
+| --- | --- | --- |
+| `limit` | 50 | Maximum turns per page, from 1 to 200. |
+| `after_ordinal` | 0 | Return turns whose ordinal is greater than this nonnegative number. |
+
+For example, request `/conversations/{conversation_id}/timeline?limit=20`.
+When `has_more` is true, pass `next_after_ordinal` as the next request's
+`after_ordinal`. The last page has `has_more: false` and `next_after_ordinal: null`.
+Invalid pagination parameters return 422.
+
+The response includes `id`, `title`, `domain`, `description`, `created_at`,
+`updated_at`, and `events`. The first page (`after_ordinal=0`) includes a
+`session_created` event in addition to up to `limit` turn events. Turns are ordered
+by ordinal and include `turn_id`, `occurred_at`, `status`, `completed_at`,
+`prompt_preview` (up to 200 characters), and `reply_preview` (up to 300 characters).
+An empty conversation has only its creation event on the first page.
+
+Pending turns have null reply previews and completion timestamps. Failed turns
+have null reply previews. To refresh a pending turn after generation finishes,
+request its page again using the same cursor; advancing past its ordinal does
+not return later updates to that turn. Use the existing messages endpoints for
+full message content.
 
 ## Document uploads
 
