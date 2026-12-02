@@ -6,7 +6,7 @@ from uuid import UUID, uuid4
 
 from fastapi import HTTPException
 
-from fastapi import APIRouter, Depends, File, Form, Request, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.concurrency import iterate_in_threadpool, run_in_threadpool
 
@@ -17,12 +17,15 @@ from app.services.chat_service import ChatService
 from app.services.document_service import DocumentService
 from app.user_context import require_user
 from app.user_models import (ChatDeltaEvent, ChatDomain, ChatRequest, ChatResponse, ChatStatusEvent, ConversationRecord,
-                             ConversationRequest, DocumentRecord, MessageRecord, ShareRequest, ShareResponse, SharedConversation,
-                             SystemPromptRequest, SystemPromptResponse)
+                             ConversationRequest, ConversationTimeline, DocumentRecord, MessageRecord, ShareRequest,
+                             ShareResponse, SharedConversation, SystemPromptRequest, SystemPromptResponse)
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
 User = Annotated[str, Depends(require_user)]
+TimelineLimit = Annotated[int, Query(ge=1, le=200, description='Maximum turns per page (1-200).')]
+AfterOrdinal = Annotated[int, Query(ge=0, description='Return turns after this ordinal. '
+                                                       'Pass next_after_ordinal from the previous page.')]
 
 
 class _ChatStreamingResponse(StreamingResponse):
@@ -213,6 +216,30 @@ def list_messages(conversation_id: UUID, user_id: User, store: Repository = Depe
     Requires the owner's X-User-ID. Recipients read shared messages through GET /shared/{conversation_id}.
     """
     return store.list_messages(user_id, str(conversation_id))
+
+@router.get('/conversations/{conversation_id}/timeline', response_model=ConversationTimeline,
+            responses={404: {'description': 'Conversation missing, expired, or not owned by this user'}})
+def get_timeline(conversation_id: UUID, user_id: User, limit: TimelineLimit = 50,
+                 after_ordinal: AfterOrdinal = 0, store: Repository = Depends(get_store)):
+    """Show a start-to-end timeline of an owned conversation (FR-08), one page at a time.
+
+    Requires the owner's X-User-ID. The first page (after_ordinal=0) starts with
+    session_created, followed by turns in order with short prompt/reply previews.
+    When has_more is true, request the next page with after_ordinal=next_after_ordinal.
+    """
+    return store.get_conversation_timeline(user_id, str(conversation_id), limit, after_ordinal)
+
+
+@router.get('/shared/{conversation_id}/timeline', response_model=ConversationTimeline,
+            responses={404: {'description': 'Conversation missing, expired, or not shared with this user'}})
+def get_shared_timeline(conversation_id: UUID, user_id: User, limit: TimelineLimit = 50,
+                        after_ordinal: AfterOrdinal = 0, store: Repository = Depends(get_store)):
+    """Show one page of a shared conversation's timeline (FR-08).
+
+    Requires the recipient's X-User-ID and an active sharing grant. Access is read-only.
+    Paginate the same way as GET /conversations/{conversation_id}/timeline.
+    """
+    return store.get_shared_timeline(user_id, str(conversation_id), limit, after_ordinal)
 
 
 @router.put('/conversations/{conversation_id}/shares', response_model=ShareResponse)
