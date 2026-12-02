@@ -76,6 +76,7 @@ class ChatResponse(BaseModel):
 
 class ChatStatusEvent(BaseModel):
     request_id: str
+    elapsed_ms: int = Field(default=0, ge=0)
     status: Literal["received", "generating", "completed", "failed"]
     message: str
     response: ChatResponse | None = None
@@ -83,6 +84,7 @@ class ChatStatusEvent(BaseModel):
 
 class ChatDeltaEvent(BaseModel):
     request_id: str
+    elapsed_ms: int = Field(default=0, ge=0)
     conversation_id: str
     turn_id: str
     delta: str
