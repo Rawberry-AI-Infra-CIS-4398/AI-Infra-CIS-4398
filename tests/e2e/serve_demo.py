@@ -32,7 +32,9 @@ class DemoChatClient(MockChatClient):
                     reply = 'The code is ' + quote.rsplit(' is ', 1)[1]
                 else:
                     continue
-                citation = {'line': 1, 'source': index, 'quote': quote, 'assessment': 'supported'}
+                citation = {'line': 1, 'source': index, 'quote': quote}
+                if reply != quote:
+                    citation['assessment'] = 'supported'
                 return f'{reply.removesuffix(".")} [{index}].\n{EVIDENCE_MARKER}\n{json.dumps([citation])}'
         return super().generate_reply(message, system_instruction=system_instruction)
 

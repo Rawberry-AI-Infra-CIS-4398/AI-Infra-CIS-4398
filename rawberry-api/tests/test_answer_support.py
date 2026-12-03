@@ -131,13 +131,16 @@ def test_a_conflicting_quote_takes_precedence_over_a_supporting_quote():
     assert score.claims[0].source_quote.quote == conflict
 
 
-def test_old_evidence_has_no_claim_support_estimate():
-    claim = 'The registry lists 25 patients.'
-    evidence = json.dumps([{'line': 1, 'source': 1, 'quote': claim}])
+@pytest.mark.parametrize('claim,expected_percent,expected_status', [
+    ('The registry lists 25 patients.', 100, 'supported'),
+    ('There are 25 patients in the registry.', None, None),
+])
+def test_only_a_verified_claim_earns_support_without_an_assessment(claim, expected_percent, expected_status):
+    evidence = json.dumps([{'line': 1, 'source': 1, 'quote': 'The registry lists 25 patients.'}])
     score = score_answer(claim, [evidence], [SOURCE])
-    assert score.percent == 100
-    assert score.claim_support_percent is None
-    assert score.claims[0].support_status is None
+    assert score.claims[0].verified == (expected_status == 'supported')
+    assert score.claim_support_percent == expected_percent
+    assert score.claims[0].support_status == expected_status
 
 
 @pytest.mark.parametrize('trailer,expected', [
