@@ -176,6 +176,55 @@ def test_answer_support_is_hidden_from_deltas_and_saved_with_citations(store):
         assert client.get(f'/shared/{identifier}', headers={'X-User-ID': 'bob'}).json()['messages'] == history
 
 
+def test_chat_scores_individually_cited_sentences_on_the_same_line():
+    first = (
+        'The American Revolution began on April 19, when Massachusetts militias and British '
+        'troops fired on each other as British troops marched to Lexington and Concord'
+    )
+    second = (
+        'British regiments had set out to seize local militias’ arms and powder stores in '
+        'Lexington and Concord on April 19, 1775'
+    )
+    third = (
+        'A shot rang out at Lexington, fired by an unknown person, and the war began almost as an accident'
+    )
+    reply = f'{first} [1]. {second} [3]. {third} [2].\n'
+    excerpts = [
+        'The American Revolution had begun.',
+        'The colonials, who had hoped to avoid war, found themselves pushed into it. ' + third + '.',
+        'War had already broken out in Massachusetts. On April 19, 1775, British regiments set out to '
+        'seize local militias’ arms and pow-der stores in Lexington and Concord.',
+    ]
+    # Replay the visible Swagger reply with independently proposed evidence. Only the exact
+    # third quote is present in the retrieved passages.
+    evidence = [
+        {'line': 1, 'source': source, 'quote': statement + '.', 'assessment': 'supported'}
+        for source, statement in [(1, first), (3, second), (2, third)]
+    ]
+    store = InMemoryStore()
+    store.search_chat_chunks = MagicMock(return_value=[
+        dict(document_id=f'doc-{i}', filename=f'{i}.json', chunk_index=0, text=excerpt, similarity=0.71)
+        for i, excerpt in enumerate(excerpts, 1)
+    ])
+    llm = MagicMock()
+    llm.stream_reply.return_value = iter([reply, EVIDENCE_MARKER, json.dumps(evidence)])
+    app = create_app(store=store)
+    app.dependency_overrides[get_chat_service] = lambda: ChatService(store, llm_client=llm)
+    with TestClient(app, headers={'X-User-ID': 'alice'}) as client:
+        identifier = conversation(client)
+        answer = chat_result(ask(client, identifier, 'how did the revolutionary war start'))
+        assert answer['reply'] == reply
+        assert answer['retrieval_match_percent'] == 71
+        score = answer['answer_support']
+        assert (score['claim_support_percent'], score['supported_claims'], score['total_claims']) == (33, 1, 3)
+        assert [(claim['line'], claim['text'], claim['support_status']) for claim in score['claims']] == [
+            (1, first + '.', None), (1, second + '.', None), (1, third + '.', 'supported'),
+        ]
+        assert score['claims'][2]['citation']['citation_id'] == 2
+        history = client.get(f'/conversations/{identifier}/messages').json()
+        assert history[1]['answer_support'] == score
+
+
 @pytest.mark.parametrize('name, raw, expected_page, first_line, last_line, excerpt', [
     ('lines.pdf', make_pdf('intro', 'Heading\n\n\nzebra migration patterns\nFinal note'),
      2, 1, 5, 'Heading\n\nzebra migration patterns\nFinal note'),
