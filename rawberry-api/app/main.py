@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 from app.api.routes import router
 from app.config import get_settings
 from app.docs import register_docs
-from app.rate_limit import ConcurrentRequestLimitMiddleware
+from app.rate_limit import UserRateLimitMiddleware
 from app.repository import ConversationBusy, Repository, ResourceNotFound, StorageError
 from app.services.chat_service import GenerationError
 from app.services.gemini_service import GeminiChatClient
@@ -47,7 +47,7 @@ def create_app(store: Repository | None = None) -> FastAPI:
     app = FastAPI(title="RAWBerry API Starter", lifespan=lifespan, docs_url=None)
     register_docs(app)
     app.state.store = store
-    app.add_middleware(ConcurrentRequestLimitMiddleware, max_concurrent_requests=7)
+    app.add_middleware(UserRateLimitMiddleware)
 
     @app.exception_handler(ResourceNotFound)
     async def not_found_handler(request: Request, exc: ResourceNotFound) -> JSONResponse:
