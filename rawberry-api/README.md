@@ -35,6 +35,18 @@ Set environment variables before starting the API; `.env` files are not loaded a
 | `GOOGLE_CLOUD_PROJECT` | Google Cloud project for Vertex AI. |
 | `GOOGLE_CLOUD_LOCATION` | Vertex AI location; defaults to `global`. |
 | `GEMINI_MODEL` | Chat model; defaults to `gemini-2.5-flash`. |
+| `CHAT_RATE_LIMIT` | Maximum POST `/chat` requests per user per window; defaults to 20. |
+| `UPLOAD_RATE_LIMIT` | Maximum POST `/upload` requests per user per window; defaults to 10. |
+| `RATE_LIMIT_WINDOW_SECONDS` | Rolling rate-limit window; defaults to 60 seconds. All three rate-limit values must be positive integers. |
+
+Rate limiting applies only to POST `/chat` and POST `/upload`, with separate
+allowances per user and endpoint. POST `/uploadedu` and POST `/uploadmedical`
+retain their developer-key checks and are not rate limited by this middleware.
+Blocked requests receive HTTP 429 with `error_code: RATE_LIMITED` and a
+`Retry-After` header in seconds. Each bulk upload batch counts as a request;
+previously completed batches remain uploaded if a later batch is blocked.
+Counters are local to each server process and reset on restart; they are not
+shared across Cloud Run instances.
 
 PostgreSQL mode requires the supplied database schema and Vertex AI access for
 embeddings, even when chat responses are mocked. Apply the baseline schema and all numbered migrations before startup; the API does not apply migrations.
