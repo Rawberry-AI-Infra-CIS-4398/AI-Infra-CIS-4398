@@ -29,6 +29,6 @@ _Avoid_: Model confidence, answer confidence
 
 **Claim support availability**: When no claim can be assessed, Claim support is Unavailable. A score of 0% means the check completed and found no supported claims.
 
-**Direct quote coverage**: The percentage of factual answer lines RAWBerry verifies as complete, direct quotations of the retrieved passages. RAWBerry retains this calculation in the API and saved history.
+**Direct quote coverage**: The percentage of factual claims RAWBerry verifies as complete, direct quotations of the retrieved passages. RAWBerry retains this calculation in the API and saved history.
 
 **Source citation**: A reference to a passage supplied as document context for an answer, including its document identity and available page and extracted text line range. It does not establish that the passage supports every claim in the answer.

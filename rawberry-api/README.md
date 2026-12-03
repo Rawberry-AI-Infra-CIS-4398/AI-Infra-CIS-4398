@@ -148,7 +148,7 @@ list, not a list of verified supporting claims. Earlier conversation context is 
 included in the current score or source list.
 
 Swagger displays **Claim support** immediately below **Retrieval match**.
-Claim support is `claim_support_percent`, the percentage of all factual answer lines
+Claim support is `claim_support_percent`, the percentage of all factual answer claims
 judged supported. For example, three supported claims out of five score 60%.
 Partial scores round to a whole percentage between 1% and 99%. Paraphrases qualify
 when a quote checks out against the retrieved passage and Gemini assesses it as
@@ -160,6 +160,9 @@ model estimate.
 Gemini proposes evidence and assessments in a trailing section of the same
 streamed response. RAWBerry keeps that section out of the visible reply and
 checks each quote against its cited passage after normalizing whitespace.
+Individually cited sentences on the same line count as separate claims. RAWBerry
+uses their citation labels to assign proposed evidence and skips ambiguous
+proposals when several claims share a label and the quote cannot identify one.
 A clause can earn full credit when it matches within one complete source sentence.
 RAWBerry skips a clipped sentence candidate when it cannot establish the left
 boundary. Each assessed claim has a `support_status`, and Swagger displays the

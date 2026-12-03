@@ -186,3 +186,17 @@ def test_inline_citation_does_not_enter_claim_text(reply):
     score = score_answer(reply, [evidence], [SOURCE])
     assert score.claim_support_percent == score.percent == 100
     assert score.claims[0].text == sentence
+
+
+def test_shared_citation_on_one_line_requires_unambiguous_evidence():
+    reply = 'There are 25 patients in the registry. [1] Dr. Tan keeps the registry [1].'
+    evidence = json.dumps([
+        {'line': 1, 'source': 1, 'quote': 'The registry lists 25 patients.', 'assessment': 'supported'},
+        {'line': 1, 'source': 1, 'quote': 'Dr. Tan keeps the registry.', 'assessment': 'supported'},
+    ])
+
+    score = score_answer(reply, [evidence], [SOURCE])
+
+    assert (score.claim_support_percent, score.supported_claims, score.total_claims) == (50, 1, 2)
+    assert [claim.support_status for claim in score.claims] == [None, 'supported']
+    assert score.claims[1].citation.quote == 'Dr. Tan keeps the registry.'

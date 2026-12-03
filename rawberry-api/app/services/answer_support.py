@@ -7,8 +7,12 @@ from decimal import Decimal
 from app.user_models import AnswerSupport, ClaimSupport, SourceCitation, VerifiedCitation
 
 INLINE_CITATION = re.compile(r'\[\s*([0-9]+(?:\s*,\s*[0-9]+)*)\s*\]')
+_CITATION_LABELS = r'(?:[ \t]+' + INLINE_CITATION.pattern + r')+'
 _TRAILING_CITATIONS = re.compile(
-    r'(?:[ \t]+' + INLINE_CITATION.pattern + r')+\s*(?P<punctuation>[.!?]?)\s*$'
+    _CITATION_LABELS + r'\s*(?P<punctuation>[.!?]?)\s*$'
+)
+_CITED_SENTENCE_END = re.compile(
+    rf'(?:{_CITATION_LABELS}[.!?]|[.!?]{_CITATION_LABELS})(?=[ \t]|$)'
 )
 EVIDENCE_MARKER = '<RAWBERRY_EVIDENCE>'
 NOT_ENOUGH_EVIDENCE_REPLY = (
@@ -99,15 +103,34 @@ def _numerals(text: str) -> set[Decimal]:
     return {Decimal(number.replace(',', '').replace('−', '-')) for number in _NUMERAL.findall(text)}
 
 
+def _cited_sentences(line: str) -> Iterator[str]:
+    # A citation next to terminal punctuation marks a claim boundary even when
+    # the model runs several statements together on one line.
+    start = 0
+    for end in _CITED_SENTENCE_END.finditer(line):
+        yield line[start:end.end()].strip()
+        start = end.end()
+    if remainder := line[start:].strip():
+        yield remainder
+
+
 def score_answer(reply: str, evidence: list[str], sources: list[SourceCitation]) -> AnswerSupport | None:
     if not sources or not evidence:
         return None
-    claims = {}
-    for line, text in enumerate(reply.split('\n'), 1):
-        # The citation label links to evidence and is not part of the claim.
-        claim = ' '.join(_TRAILING_CITATIONS.sub(r'\g<punctuation>', text).split())
-        if claim and claim != NOT_ENOUGH_EVIDENCE_REPLY and not claim.endswith('?'):
-            claims[line] = claim
+    claims = []
+    claims_by_line = {}
+    for line, raw in enumerate(reply.split('\n'), 1):
+        for sentence in _cited_sentences(' '.join(raw.split())):
+            claim = _TRAILING_CITATIONS.sub(r'\g<punctuation>', sentence)
+            if not claim or claim == NOT_ENOUGH_EVIDENCE_REPLY or claim.endswith('?'):
+                continue
+            labels = {
+                label.strip().lstrip('0')
+                for citation in INLINE_CITATION.finditer(sentence)
+                for label in citation.group(1).split(',')
+            }
+            claims_by_line.setdefault(line, []).append(len(claims))
+            claims.append((line, claim, labels))
     if not claims:
         return None
     try:
@@ -125,7 +148,7 @@ def score_answer(reply: str, evidence: list[str], sources: list[SourceCitation])
     ]
     verified = {}
     source_quotes = {}
-    proposed_lines = set()
+    proposed_claims = set()
     assessed_quotes = {}
     for proposal in proposals:
         if (not isinstance(proposal, dict)
@@ -135,15 +158,26 @@ def score_answer(reply: str, evidence: list[str], sources: list[SourceCitation])
             return None
         line = proposal['line']
         source = proposal['source']
-        if line not in claims:
+        quote = ' '.join(proposal['quote'].split())
+        source_in_range = 1 <= source <= len(sources)
+        claim_indices = claims_by_line.get(line, [])
+        if len(claim_indices) > 1:
+            # Proposals identify the original reply line. Within a line, use
+            # the visible source label and resolve a shared label by exact text.
+            source_label = str(sources[source - 1].citation_id or source) if source_in_range else str(source)
+            claim_indices = [index for index in claim_indices if source_label in claims[index][2]]
+            if len(claim_indices) > 1:
+                claim_indices = [index for index in claim_indices if claims[index][1] == quote]
+        if len(claim_indices) != 1:
             continue
-        proposed_lines.add(line)
+        claim_index = claim_indices[0]
+        _, claim, _ = claims[claim_index]
+        proposed_claims.add(claim_index)
         assessment = proposal.get('assessment')
         if not isinstance(assessment, str) or assessment not in _ASSESSMENT_PRIORITY:
             assessment = None
 
-        quote = ' '.join(proposal['quote'].split())
-        if not 1 <= source <= len(sources):
+        if not source_in_range:
             continue
         candidates = sentences[source - 1]
         complete_quote = quote in candidates
@@ -155,37 +189,37 @@ def score_answer(reply: str, evidence: list[str], sources: list[SourceCitation])
 
         citation = VerifiedCitation(**sources[source - 1].model_dump(), quote=sentence)
         if complete_quote:
-            if quote == claims[line]:
-                verified.setdefault(line, citation)
+            if quote == claim:
+                verified.setdefault(claim_index, citation)
             else:
-                source_quotes.setdefault(line, citation)
+                source_quotes.setdefault(claim_index, citation)
 
         if assessment is not None:
             if assessment == 'supported':
                 # Check the excerpt and its enclosing sentence so a decimal clipped
                 # by the proposed quote cannot pass as a different number.
-                if not _numerals(claims[line]) <= _numerals(quote) & _numerals(sentence):
+                if not _numerals(claim) <= _numerals(quote) & _numerals(sentence):
                     assessment = 'insufficient'
-            previous = assessed_quotes.get(line)
+            previous = assessed_quotes.get(claim_index)
             if previous is None or _ASSESSMENT_PRIORITY[assessment] > _ASSESSMENT_PRIORITY[previous[0]]:
-                assessed_quotes[line] = (assessment, citation)
+                assessed_quotes[claim_index] = (assessment, citation)
 
     results = []
-    for line, text in claims.items():
-        citation = verified.get(line)
+    for index, (line, text, _) in enumerate(claims):
+        citation = verified.get(index)
         source_quote = None
         reason = None
         if citation is None:
-            source_quote = source_quotes.get(line)
+            source_quote = source_quotes.get(index)
             if source_quote is not None:
                 reason = 'answer_differs_from_source_quote'
-            elif line in proposed_lines:
+            elif index in proposed_claims:
                 reason = 'no_matching_complete_sentence'
             else:
                 reason = 'no_quote_proposed'
         status = None
-        if line in assessed_quotes:
-            status, assessed_quote = assessed_quotes[line]
+        if index in assessed_quotes:
+            status, assessed_quote = assessed_quotes[index]
             source_quote = assessed_quote if assessed_quote != citation else None
         results.append(ClaimSupport(line=line, text=text, verified=citation is not None,
                                     citation=citation, source_quote=source_quote, reason=reason,
