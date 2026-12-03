@@ -133,7 +133,7 @@ def test_answer_support_is_hidden_from_deltas_and_saved_with_citations(store):
     proposals = json.dumps([
         {'line': 1, 'source': 1, 'quote': claims[0], 'assessment': 'supported'},
         {'line': 3, 'source': 1, 'quote': claims[1], 'assessment': 'supported'},
-        {'line': 5, 'source': 1, 'quote': claims[0], 'assessment': 'supported'},
+        {'line': 5, 'source': 1, 'quote': 'registry code is PINE-724.', 'assessment': 'supported'},
     ])
     llm = MagicMock()
     llm.stream_reply.return_value = iter([
@@ -161,7 +161,7 @@ def test_answer_support_is_hidden_from_deltas_and_saved_with_citations(store):
         assert score['claims'][0]['citation'] == {**answer['retrieved_sources'][0], 'quote': claims[0]}
         assert score['claims'][2]['citation'] is None
         assert score['claims'][2]['source_quote'] == {**answer['retrieved_sources'][0], 'quote': claims[0]}
-        assert score['claims'][2]['reason'] == 'answer_differs_from_source_quote'
+        assert score['claims'][2]['reason'] == 'no_matching_complete_sentence'
         assert score['claims'][2]['support_status'] == 'supported'
         assert client.put(f'/conversations/{identifier}/shares', json={'user_ids': ['bob']}).status_code == 200
 
@@ -279,7 +279,7 @@ def test_retrieved_chunk_cannot_verify_a_sentence_clipped_at_its_start(store):
                  if chunk['chunk_index'] == 1)
     assert match['starts_page'] is False
     source = SourceCitation(**match, excerpt=match['text'])
-    for quote, expected in [('Adams fired first.', 0), ('A separate sentence follows.', 100)]:
+    for quote, coverage, support in [('Adams fired first.', 0, None), ('A separate sentence follows.', 100, 100)]:
         evidence = json.dumps([{'line': 1, 'source': 1, 'quote': quote, 'assessment': 'supported'}])
         score = score_answer(quote, [evidence], [source])
-        assert score.percent == score.claim_support_percent == expected
+        assert (score.percent, score.claim_support_percent) == (coverage, support)

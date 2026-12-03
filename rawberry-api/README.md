@@ -146,20 +146,22 @@ list, not a list of verified supporting claims. Earlier conversation context is 
 included in the current score or source list.
 
 Swagger displays **Claim support** immediately below **Retrieval match**.
-Claim support is `claim_support_percent`, the percentage of factual answer lines
-judged supported, rounded to a whole percentage. Paraphrases qualify when a
-complete quote checks out against the retrieved passage and Gemini assesses it
-as supporting the whole claim. Digit-written values in the answer must also
-appear in the quote. Claims with conflicting, missing, or insufficient evidence
-count toward the total and receive zero credit. This is a model estimate.
+Claim support is `claim_support_percent`, the percentage of all factual answer lines
+judged supported. For example, three supported claims out of five score 60%.
+Partial scores round to a whole percentage between 1% and 99%. Paraphrases qualify
+when a quote checks out against the retrieved passage and Gemini assesses it as
+supporting the whole claim. Digit-written values in the answer must appear in the
+quoted text and its enclosing sentence. Claims with conflicting, missing, or
+insufficient evidence count toward the total and receive zero credit. This is a
+model estimate.
 
 Gemini proposes evidence and assessments in a trailing section of the same
 streamed response. RAWBerry keeps that section out of the visible reply and
-checks each complete quote against its cited passage after normalizing whitespace.
-A passage that starts mid-page can contain a clipped sentence. RAWBerry
-skips its first sentence candidate when it cannot establish the left boundary.
-Each claim has a `support_status`, and Swagger displays the checked source
-sentence with the filename and PDF page when available.
+checks each quote against its cited passage after normalizing whitespace.
+A clause can earn full credit when it matches within one complete source sentence.
+RAWBerry skips a clipped sentence candidate when it cannot establish the left
+boundary. Each assessed claim has a `support_status`, and Swagger displays the
+enclosing source sentence with the filename and PDF page when available.
 
 The existing `answer_support.percent` and `verified_claims` fields measure exact
 quote coverage. A `citation` accompanies a match between the answer and a
@@ -167,10 +169,11 @@ complete source sentence. The `source_quote` field carries a separately checked
 quote when its wording differs. The `reason` field preserves the outcome of the
 exact quote check.
 
-A completed answer may show **Unavailable** when there are no factual claims,
-no retrieved passages, or the evidence or assessments are unavailable. A valid
-check with no supported claims displays **0%**. Older turns keep their exact
-quote scores and show Claim support as unavailable.
+A completed answer shows **Unavailable** when RAWBerry cannot assess any claim.
+This includes answers with no factual claims, no retrieved passages, or no
+assessments backed by checked evidence. A completed check with no supported
+claims displays **0%**. Older turns keep their exact quote scores and show Claim
+support as unavailable when they lack claim assessments.
 
 ```json
 {

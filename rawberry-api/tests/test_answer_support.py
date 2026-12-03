@@ -64,8 +64,8 @@ def test_missing_proposal_and_legacy_claim_use_distinct_metadata():
     ('The reading was −.5°C.', 1, 'The reading was 0.5 °C.', 'supported', 'insufficient'),
     ('The container held 5mL.', 1, 'The container holds 5 mL.', 'supported', 'supported'),
     ('The registry is online.', 1, 'The registry lists 25 patients.', 'insufficient', 'insufficient'),
-    ('There are 25 patients in the registry.', 9, 'The registry lists 25 patients.', 'supported', 'insufficient'),
-    ('There are 25 patients in the registry.', 1, 'lists 25 patients.', 'supported', 'insufficient'),
+    ('There are 25 patients in the registry.', 9, 'The registry lists 25 patients.', 'supported', None),
+    ('There are 25 patients in the registry.', 1, 'lists 25 patients.', 'supported', 'supported'),
 ])
 def test_claim_support_requires_a_checked_quote_and_a_positive_assessment(claim, source, quote, assessment, expected):
     evidence = json.dumps([{'line': 1, 'source': source, 'quote': quote, 'assessment': assessment}])
@@ -73,8 +73,47 @@ def test_claim_support_requires_a_checked_quote_and_a_positive_assessment(claim,
     score = score_answer(claim, [evidence], [passage])
     assert score.percent == 0
     assert score.claims[0].support_status == expected
-    assert score.supported_claims == (1 if expected == 'supported' else 0)
-    assert score.claim_support_percent == (100 if expected == 'supported' else 0)
+    expected_scores = {'supported': (100, 1), 'insufficient': (0, 0), 'contradicted': (0, 0), None: (None, None)}
+    assert (score.claim_support_percent, score.supported_claims) == expected_scores[expected]
+
+
+@pytest.mark.parametrize('ending', [';', '.'])
+def test_declaration_clause_is_supported_by_its_enclosing_sentence(ending):
+    clause = 'Governments long established should not be changed for light and transient causes'
+    sentence = f'Prudence, indeed, will dictate that {clause}; and experience confirms it.'
+    source = SOURCE.model_copy(update={'excerpt': f'Earlier text ends here. {sentence}', 'chunk_index': 7})
+    evidence = json.dumps([{'line': 1, 'source': 1, 'quote': clause + ending, 'assessment': 'supported'}])
+
+    score = score_answer(clause + '. [1]', [evidence], [source])
+
+    assert (score.claim_support_percent, score.supported_claims, score.total_claims) == (100, 1, 1)
+    assert score.percent == 0
+    assert score.claims[0].source_quote.quote == sentence
+
+
+def test_excerpt_cannot_turn_a_decimal_into_a_different_number():
+    source = SOURCE.model_copy(update={'excerpt': 'The container holds 5.5 mL.'})
+    evidence = json.dumps([{'line': 1, 'source': 1, 'quote': 'The container holds 5', 'assessment': 'supported'}])
+
+    score = score_answer('The container holds 5 mL.', [evidence], [source])
+
+    assert score.claim_support_percent == 0
+    assert score.claims[0].support_status == 'insufficient'
+
+
+@pytest.mark.parametrize('total, supported, percent', [(2, 1, 50), (5, 3, 60), (200, 1, 1), (200, 199, 99)])
+def test_unassessed_claims_count_toward_the_total(total, supported, percent):
+    statement = 'The registry lists 25 patients.'
+    reply = '\n'.join([statement] * supported + ['The registry is online.'] * (total - supported))
+    evidence = json.dumps([
+        {'line': line, 'source': 1, 'quote': statement, 'assessment': 'supported'}
+        for line in range(1, supported + 1)
+    ])
+
+    score = score_answer(reply, [evidence], [SOURCE])
+
+    assert (score.claim_support_percent, score.supported_claims, score.total_claims) == (percent, supported, total)
+    assert score.claims[-1].support_status is None
 
 
 def test_a_conflicting_quote_takes_precedence_over_a_supporting_quote():
@@ -116,6 +155,7 @@ def test_missing_or_malformed_evidence_keeps_answer(trailer, expected):
     assert ''.join(visible_deltas(iter([answer + trailer]), evidence)) == answer
     support = score_answer(answer, evidence, [SOURCE])
     assert (support.percent if support else None) == expected
+    assert (support.claim_support_percent if support else None) is None
 
 
 def test_unavailable_without_claims_or_passages():
