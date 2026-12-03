@@ -1,5 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
 import { readChatResult } from '../sse.js';
@@ -9,7 +11,7 @@ test.use({
   storageState: { cookies: [], origins: [] },
 });
 
-async function execute(page, method, path, { user, id, body, files, domain, status = 200, scores, claim } = {}) {
+async function execute(page, method, path, { user, id, body, files, domain, status = 200, scores, claim, support } = {}) {
   const operation = page.locator(`.opblock-${method.toLowerCase()}`).filter({
     has: page.locator(`.opblock-summary-path[data-path="${path}"]`),
   });
@@ -43,6 +45,10 @@ async function execute(page, method, path, { user, id, body, files, domain, stat
   expect(response.status(), `${method} ${path}`).toBe(status);
   await expect(operation.locator('.live-responses-table .response-col_status').last()).toHaveText(new RegExp(`^${status}\\b`));
   if (scores) await expect(operation.locator('.rawberry-chat-summary > p')).toHaveText(scores);
+  if (support) {
+    await expect(operation.locator('.rawberry-chat-summary > p').nth(1)).toHaveText(support.label);
+    await expect(operation.locator('.rawberry-claims cite')).toHaveText(support.citations);
+  }
   if (claim) {
     const item = operation.locator('.rawberry-claims > li').first();
     await expect(item.locator('p').first()).toHaveText(claim.text);
@@ -207,4 +213,61 @@ test('Swagger shows claim support for a paraphrase with a checked source quote',
     scores: ['Retrieval match: 100%', 'Claim support: Unavailable'],
   });
   expect(unsupported.answer_support).toBeNull();
+});
+
+test('Swagger scores and saves five claim support cases using the three local PDFs', async ({ page }) => {
+  const pdfDir = process.env.RAWBERRY_PDF_DIR;
+  test.skip(!pdfDir, 'Set RAWBERRY_PDF_DIR to the directory containing the three demo PDFs');
+  test.setTimeout(180_000);
+  page.setDefaultTimeout(90_000);
+
+  const cases = JSON.parse(readFileSync(new URL('../fixtures/pdf-claim-support.json', import.meta.url), 'utf8'));
+  const names = [...new Set(cases.flatMap(({ claims }) => claims.map(([, filename]) => filename)).filter(Boolean))];
+  const user = `swagger-pdf-support-${randomUUID()}`;
+  const documentIds = new Map();
+  await page.goto('/docs');
+  for (const name of names) {
+    const [uploaded] = await execute(page, 'POST', '/upload', {
+      user, domain: 'education', status: 201, files: [resolve(pdfDir, name)],
+    });
+    expect(uploaded.filename).toBe(name);
+    expect(uploaded.chunk_count).toBeGreaterThan(0);
+    documentIds.set(name, uploaded.document_id);
+  }
+  const listed = await execute(page, 'GET', '/upload', { user, domain: 'education' });
+  expect(listed.map(({ id }) => id).sort()).toEqual([...documentIds.values()].sort());
+
+  const { id } = await execute(page, 'POST', '/conversations', {
+    user, status: 201, body: { domain: 'education', title: 'Claim support with three PDFs' },
+  });
+  const responses = [];
+  for (const { name, question, expectedPercent, pdfPage, claims } of cases) {
+    await test.step(name, async () => {
+      const supported = claims.filter(([, , , assessment]) => assessment === 'supported').length;
+      const label = expectedPercent === null
+        ? 'Claim support: Unavailable'
+        : `Claim support: ${expectedPercent}% · ${supported} of ${claims.length} claims supported`;
+      const filenames = claims.map(([, filename]) => filename).filter(Boolean);
+      const citations = filenames.map(filename => `${filename} · PDF page ${pdfPage}`);
+      const response = await execute(page, 'POST', '/chat', {
+        user, body: { conversation_id: id, message: question }, support: { label, citations },
+      });
+      expect(response.reply).not.toContain('<RAWBERRY_EVIDENCE>');
+      expect(response.answer_support).toMatchObject({
+        percent: 0,
+        claim_support_percent: expectedPercent,
+        supported_claims: expectedPercent === null ? null : supported,
+        total_claims: claims.length,
+        claims: claims.map(([text, filename, , assessment]) => ({
+          text,
+          support_status: assessment,
+          source_quote: filename ? { filename, document_id: documentIds.get(filename), page_number: pdfPage } : null,
+        })),
+      });
+      responses.push(response);
+    });
+  }
+  const history = await execute(page, 'GET', '/conversations/{conversation_id}/messages', { user, id });
+  const saved = history.filter(({ role }) => role === 'assistant');
+  expect(saved.map(({ answer_support }) => answer_support)).toEqual(responses.map(({ answer_support }) => answer_support));
 });

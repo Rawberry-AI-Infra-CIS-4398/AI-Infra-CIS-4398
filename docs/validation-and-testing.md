@@ -189,3 +189,28 @@ The local browser scenario is `tests/e2e/specs/rawberry-swagger.spec.js`:
 cd tests/e2e
 PLAYWRIGHT_HEADLESS=true npm test -- specs/rawberry-swagger.spec.js
 ```
+
+### Run the three-PDF Claim support test
+
+This optional test uses `Ch. 5 Brinkley 14.pdf`, `apush_cropped.pdf`, and
+`SECURING_Victory.pdf` from one local directory. The PDFs are supplied locally.
+The demo server keeps uploads and chat history in memory and uses deterministic
+model replies. Start it from the repository root:
+
+```bash
+env -u DATABASE_URL PYTHONPATH=rawberry-api USE_MOCK_CHAT=true \
+  DEVELOPER_UPLOAD_API_KEY=test-upload-key RAWBERRY_DEMO_PORT=8543 \
+  python -B tests/e2e/serve_demo.py --personal-pdfs
+```
+
+From `tests/e2e`, run the browser test. Set `PLAYWRIGHT_HEADLESS=false` to watch it
+in Chromium, or use `true` for a headless run.
+
+```bash
+RAWBERRY_PDF_DIR=/absolute/path/to/pdfs RAWBERRY_DEMO_PORT=8543 PLAYWRIGHT_HEADLESS=false \
+  npm test -- specs/rawberry-swagger.spec.js --grep 'five claim support cases'
+```
+
+Swagger uploads and indexes each PDF, then checks five chat responses. The
+expected scores are 60%, 100%, 100%, 0%, and Unavailable. The test verifies that
+completed responses and saved history carry the same claim assessments.
