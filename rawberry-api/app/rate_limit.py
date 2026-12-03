@@ -2,14 +2,12 @@
 import json
 import math
 import os
-import secrets
 import time
 from collections import deque
 from threading import Lock
 
 
 USER_PATHS = frozenset(('/chat', '/upload'))
-DEVELOPER_PATHS = frozenset(('/uploadedu', '/uploadmedical'))
 
 
 class UserRateLimitMiddleware:
@@ -33,21 +31,11 @@ class UserRateLimitMiddleware:
 
     def _bucket(self, scope):
         path = scope.get('path')
-        if path not in USER_PATHS | DEVELOPER_PATHS:
+        if path not in USER_PATHS:
             return None
 
-        header_name = b'x-user-id' if path in USER_PATHS else b'x-developer-key'
         values = [value for name, value in scope.get('headers', ())
-                  if name.lower() == header_name]
-
-        if path in DEVELOPER_PATHS:
-            expected = os.getenv('DEVELOPER_UPLOAD_API_KEY', '')
-            if not expected or not any(
-                secrets.compare_digest(value, expected.encode())
-                for value in values
-            ):
-                return None
-            return ('developer', path)
+                  if name.lower() == b'x-user-id']
 
         if len(values) != 1:
             return None

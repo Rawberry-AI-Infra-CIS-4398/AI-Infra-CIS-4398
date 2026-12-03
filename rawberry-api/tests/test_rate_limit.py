@@ -105,15 +105,17 @@ def test_window_expires(setup):
     assert client.post('/chat', headers=headers).status_code == 200
 
 
-def test_developer_uploads_have_separate_buckets(setup):
+def test_developer_uploads_are_not_rate_limited(setup):
     client, _ = setup
-    headers = {'X-Developer-Key': 'test-upload-key'}
+    headers = {'X-Developer-Key': 'test-upload-key', 'X-User-ID': 'alice'}
 
-    assert client.post('/uploadedu', headers=headers).status_code == 200
-    assert client.post('/uploadedu', headers=headers).status_code == 429
-
-    assert client.post('/uploadmedical', headers=headers).status_code == 200
-    assert client.post('/uploadmedical', headers=headers).status_code == 429
+    # Exhaust both personal quotas first; shared uploads must remain independent.
+    for _ in range(3):
+        client.post('/chat', headers=headers)
+        client.post('/upload', headers=headers)
+    for path in ('/uploadedu', '/uploadmedical'):
+        for _ in range(4):
+            assert client.post(path, headers=headers).status_code == 200
 
     assert client.post(
         '/uploadedu',
