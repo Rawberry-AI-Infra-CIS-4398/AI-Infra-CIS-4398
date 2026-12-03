@@ -217,7 +217,9 @@ def score_answer(reply: str, evidence: list[str], sources: list[SourceCitation])
                 reason = 'no_matching_complete_sentence'
             else:
                 reason = 'no_quote_proposed'
-        status = None
+        # An exact, verified source sentence supports the claim when the
+        # model leaves out its assessment. A checked assessment takes priority.
+        status = 'supported' if citation is not None else None
         if index in assessed_quotes:
             status, assessed_quote = assessed_quotes[index]
             source_quote = assessed_quote if assessed_quote != citation else None
@@ -226,8 +228,9 @@ def score_answer(reply: str, evidence: list[str], sources: list[SourceCitation])
                                     support_status=status))
 
     supported = sum(result.support_status == 'supported' for result in results)
+    has_support_result = bool(verified or assessed_quotes)
     support_percent = None
-    if assessed_quotes:
+    if has_support_result:
         support_percent = round(100 * supported / len(claims))
         # A rounded percentage still reserves the endpoints for none or all supported.
         if 0 < supported < len(claims):
@@ -236,7 +239,7 @@ def score_answer(reply: str, evidence: list[str], sources: list[SourceCitation])
         percent=round(100 * len(verified) / len(claims)),
         verified_claims=len(verified),
         claim_support_percent=support_percent,
-        supported_claims=supported if assessed_quotes else None,
+        supported_claims=supported if has_support_result else None,
         total_claims=len(claims),
         claims=results,
     )

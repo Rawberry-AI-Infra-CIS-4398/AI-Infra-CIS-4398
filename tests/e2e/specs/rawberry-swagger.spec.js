@@ -165,7 +165,7 @@ print(json.dumps([base64.b64encode(sample).decode() for sample in samples]))
   }
 });
 
-test('Swagger shows claim support for a paraphrase with a checked source quote', async ({ page }) => {
+test('Swagger shows claim support for exact quotes and assessed paraphrases', async ({ page }) => {
   const user = `swagger-citations-${randomUUID()}`;
   const text = `Registry marker ${user} is PINE-724.`;
   await page.goto('/docs');

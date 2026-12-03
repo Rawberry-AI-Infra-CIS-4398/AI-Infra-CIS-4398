@@ -150,7 +150,8 @@ included in the current score or source list.
 Swagger displays **Claim support** immediately below **Retrieval match**.
 Claim support is `claim_support_percent`, the percentage of all factual answer claims
 judged supported. For example, three supported claims out of five score 60%.
-Partial scores round to a whole percentage between 1% and 99%. Paraphrases qualify
+Partial scores round to a whole percentage between 1% and 99%. A verified exact
+quote counts as supported when Gemini omits the assessment. Paraphrases qualify
 when a quote checks out against the retrieved passage and Gemini assesses it as
 supporting the whole claim. Digit-written values in the answer must appear in the
 quoted text and its enclosing sentence. Claims with conflicting, missing, or
@@ -175,10 +176,10 @@ quote when its wording differs. The `reason` field preserves the outcome of the
 exact quote check.
 
 A completed answer shows **Unavailable** when RAWBerry cannot assess any claim.
-This includes answers with no factual claims, no retrieved passages, or no
-assessments backed by checked evidence. A completed check with no supported
-claims displays **0%**. Older turns keep their exact quote scores and show Claim
-support as unavailable when they lack claim assessments.
+This includes answers with no factual claims, no retrieved passages, or neither a
+verified exact quote nor an assessment backed by checked evidence. A completed check
+with no supported claims displays **0%**. Saved turns display the score stored at
+generation time.
 
 ```json
 {
