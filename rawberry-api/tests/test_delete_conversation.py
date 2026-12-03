@@ -5,6 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import create_app
+from app.conversation import CONVERSATION_TTL_SECONDS
 from app.postgres_repository import PostgresRepository
 from app.repository import ResourceNotFound, StorageError
 from app.store import InMemoryStore
@@ -87,7 +88,7 @@ def test_expired_conversation_is_not_found(monkeypatch):
     store = InMemoryStore()
     identifier = store.create_conversation('alice', 'Expired')['id']
     now = store._now()
-    monkeypatch.setattr(store, '_now', lambda: now + timedelta(days=7, hours=1))
+    monkeypatch.setattr(store, '_now', lambda: now + timedelta(seconds=CONVERSATION_TTL_SECONDS + 1))
     with TestClient(create_app(store=store)) as client:
         assert client.delete(f'/conversations/{identifier}', headers={'X-User-ID': 'alice'}).status_code == 404
 

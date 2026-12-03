@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, Up
 from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.concurrency import iterate_in_threadpool, run_in_threadpool
 
+from app.conversation import source_fields
 from app.corpora import corpus_owner, require_developer
 from app.models import HealthResponse, RootResponse, UploadErrorResponse, UploadResponse
 from app.repository import Repository, StorageError
@@ -284,10 +285,10 @@ def chat(request: ChatRequest, user_id: User, service: ChatService = Depends(get
     """Stream progress updates and Gemini answer chunks over SSE, then save the completed exchange.
 
     Append each delta event to the displayed answer. The completed status contains
-    the full saved reply; failed marks an incomplete answer. Requires an owned
-    conversation and X-User-ID. The response is always text/event-stream.
-    Each event includes elapsed_ms measured from handler entry, including turn
-    preparation and generation, excluding network transit and request validation.
+    the full saved reply, claim assessments, and checked source quotes. A failed
+    status marks an incomplete answer. Requires an owned conversation and
+    X-User-ID. The response is always text/event-stream. Each event includes
+    elapsed_ms from handler entry, excluding network transit and validation.
     """
     started_at = perf_counter()
 
@@ -324,12 +325,11 @@ def chat(request: ChatRequest, user_id: User, service: ChatService = Depends(get
                                                            message='The response could not be generated.', elapsed_ms=elapsed_ms()))
                 return
             completed = True
-            response = ChatResponse(
-                conversation_id=str(request.conversation_id),
-                turn_id=turn['id'],
-                reply=''.join(parts),
-                sources=turn['sources'],
-            )
+            response = ChatResponse(conversation_id=str(request.conversation_id), turn_id=turn['id'],
+                                    reply=''.join(parts),
+                                    retrieval_match_percent=turn.get('retrieval_match_percent'),
+                                    **source_fields(turn.get('sources', [])),
+                                    answer_support=turn.get('answer_support'))
             yield _format_status_event(ChatStatusEvent(request_id=request_id, status='completed',
                                                        message='Response complete.', response=response, elapsed_ms=elapsed_ms()))
         finally:

@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from app.conversation import CONVERSATION_TTL_SECONDS, TURN_TIMEOUT_SECONDS, describe_exchange, messages_from_turns
 from app.repository import ConversationBusy, ResourceNotFound
-from app.retrieval.chunk_search import search_owned_chunks
+from app.retrieval.chunk_search import search_owned_chunks, source_line_range
 from app.corpora import corpus_owner
 
 
@@ -50,7 +50,7 @@ class InMemoryStore:
         with self._lock:
             document_ids = {d['id'] for d in self.list_documents(user_id)}
             return deepcopy([c for c in self._chunks if c['document_id'] in document_ids])
-    
+
     def search_chat_chunks(self, user_id, query, domain, limit=3):
         """Search shared and personal chunks together."""
         if not user_id or not query.strip() or limit <= 0:
@@ -65,22 +65,24 @@ class InMemoryStore:
             if chunk['document_id'] in document_ids
         ]
 
-        matches = search_owned_chunks(
-            user_id, corpus_chunks + personal_chunks, query, limit
-        )
-
-        documents += self.list_documents(corpus_owner(domain))
-        documents_by_id = {
-            document['id']: document for document in documents
+        source_documents = {
+            document['id']: document
+            for document in self.list_documents(corpus_owner(domain)) + documents
         }
-
+        chunks = corpus_chunks + personal_chunks
+        first_chunks = {}
+        for chunk in chunks:
+            key = (chunk['document_id'], chunk.get('page_number'))
+            first_chunks[key] = min(chunk['chunk_index'], first_chunks.get(key, chunk['chunk_index']))
+        matches = search_owned_chunks(user_id, chunks, query, limit)
         for match in matches:
-            document = documents_by_id[match['document_id']]
-            metadata = document.get('metadata', {})
+            document = source_documents[match['document_id']]
+            metadata = document.get('metadata') or {}
             source = metadata.get('medical') or metadata.get('education') or {}
-            match['filename'] = document['filename']
-            match['authors'] = source.get('authors', [])
-
+            key = (match['document_id'], match.get('page_number'))
+            match.update(filename=document['filename'], authors=source.get('authors', []),
+                         starts_page=match['chunk_index'] == first_chunks[key],
+                         **source_line_range(match, metadata))
         return matches
 
     def get_system_prompt(self, user_id: str) -> str:
@@ -144,7 +146,9 @@ class InMemoryStore:
             conversation['updated_at'] = now
             return {**deepcopy(turn), 'history': history, 'domain': conversation['domain']}
 
-    def finish_turn(self, user_id: str, conversation_id: str, turn_id: str, reply: str | None, sources: list[dict] | None = None) -> None:
+    def finish_turn(self, user_id: str, conversation_id: str, turn_id: str, reply: str | None,
+                    sources: list[dict[str, Any]] | None = None, *, retrieval_match_percent: int | None = None,
+                    answer_support: dict[str, Any] | None = None) -> None:
         with self._lock:
             conversation = self._owned_conversation(user_id, conversation_id)
             turn = next((t for t in self._turns[conversation_id] if t['id'] == turn_id), None)
@@ -153,12 +157,10 @@ class InMemoryStore:
             if turn['status'] != 'pending':
                 raise ConversationBusy()
             now = self._now()
-            turn.update(
-                status='completed' if reply is not None else 'failed',
-                reply=reply,
-                completed_at=now,
-                sources=deepcopy(sources or []) if reply is not None else [],
-            )
+            turn.update(status='completed' if reply is not None else 'failed', reply=reply, completed_at=now,
+                        retrieval_match_percent=retrieval_match_percent if reply is not None else None,
+                        sources=deepcopy(sources or []) if reply is not None else [],
+                        answer_support=deepcopy(answer_support) if reply is not None else None)
             if reply is not None and conversation['description'] is None:
                 conversation['description'] = describe_exchange(turn['prompt'], reply)
             conversation['updated_at'] = now

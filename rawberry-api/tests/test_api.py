@@ -27,12 +27,8 @@ def document_context(monkeypatch):
         InMemoryStore,
         'search_chat_chunks',
         MagicMock(return_value=[
-            {
-                'document_id': 'test-document',
-                'filename': 'notes.txt',
-                'text': 'Test document context.',
-                'similarity': 0.9,
-            }
+            {'document_id': 'test-doc', 'filename': 'test.txt', 'chunk_index': 0,
+             'text': 'Test document context.', 'similarity': 0.9}
         ]),
     )
 
@@ -253,9 +249,9 @@ def test_stream_events_and_persisted_history(client):
         'and available documents to answer this question.'
     )
     assert set(events[-1]['response']) == {
-        'conversation_id', 'turn_id', 'reply', 'sources'
+        'conversation_id', 'turn_id', 'reply', 'retrieval_match_percent', 'sources', 'retrieved_sources', 'answer_support',
     }
-    assert events[-1]['response']['sources'] == []
+    assert events[-1]['response']['answer_support'] is None
     assert len(client.get('/conversations/' + identifier + '/messages').json()) == 2
 
 
@@ -430,7 +426,7 @@ def test_document_upload_is_the_only_source_entry_point(client):
     assert response.status_code == 200
     assert 'gamma uploaded document' in chat_result(response)['reply']
     assert set(chat_result(response)) == {
-        'conversation_id', 'turn_id', 'reply', 'sources'
+        'conversation_id', 'turn_id', 'reply', 'retrieval_match_percent', 'sources', 'retrieved_sources', 'answer_support',
     }
     history = client.get('/conversations/' + identifier + '/messages').json()
     assert len(history) == 2

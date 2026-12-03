@@ -1,13 +1,11 @@
 """FR-08 timeline tests: ordering, previews, access control, and pagination.
 
-Every test runs against the in-memory store. The same tests also run against
-PostgreSQL when TEST_DATABASE_URL points at a database created from
-rawberry-db/init/schema.sql. Never point it at production: tests write rows
-(they clean up the conversations they create).
+Every test runs against the in-memory store. When TEST_DATABASE_URL points to
+a disposable PostgreSQL/pgvector database, the shared fixture creates and
+migrates an isolated schema for each PostgreSQL test.
 
-    TEST_DATABASE_URL=postgresql://user:pass@localhost:5433/rawberry_test pytest tests/test_timeline.py
+    TEST_DATABASE_URL=postgresql://user:pass@localhost:5433/rawberry_test python -m pytest rawberry-api/tests/test_timeline.py
 """
-import os
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -16,10 +14,10 @@ from fastapi.testclient import TestClient
 
 from app.main import create_app
 from app.conversation import CONVERSATION_TTL_SECONDS
+from app.postgres_repository import PostgresRepository
 from app.repository import ResourceNotFound
 from app.store import InMemoryStore
-
-TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
+from test_postgres_integration import database_url  # noqa: F401
 
 
 class _NoEmbeddings:
@@ -36,17 +34,11 @@ class _NoEmbeddings:
 # Fixtures
 # ----------------------------------------------------------------------
 
-@pytest.fixture(params=[
-    "memory",
-    pytest.param("postgres", marks=pytest.mark.skipif(
-        not TEST_DATABASE_URL, reason="TEST_DATABASE_URL not set")),
-])
+@pytest.fixture(params=["memory", "postgres"])
 def store(request):
-    if request.param == "memory":
-        return InMemoryStore()
-    pytest.importorskip("psycopg")
-    from app.postgres_repository import PostgresRepository
-    return PostgresRepository(TEST_DATABASE_URL, embeddings=_NoEmbeddings())
+    if request.param == "postgres":
+        return PostgresRepository(request.getfixturevalue("database_url"), embeddings=_NoEmbeddings())
+    return InMemoryStore()
 
 
 @pytest.fixture
@@ -57,7 +49,6 @@ def client(store):
 
 @pytest.fixture
 def ids():
-    # Unique per test so PostgreSQL runs never collide with leftover rows.
     suffix = uuid.uuid4().hex[:8]
     return {"owner": f"owner-{suffix}", "friend": f"friend-{suffix}", "stranger": f"stranger-{suffix}"}
 

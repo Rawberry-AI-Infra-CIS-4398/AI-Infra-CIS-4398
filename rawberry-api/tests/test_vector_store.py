@@ -62,13 +62,21 @@ def test_search_uses_query_embeddings_and_safe_sql_parameters(monkeypatch):
     provider.embed_query.return_value = [1.0] + [0.0] * 767
     repository = PostgresRepository('unused', embeddings=provider)
 
-    corpus_match = {'text': 'shared result', 'similarity': 0.8}
-    personal_match = {'text': 'personal result', 'similarity': 0.9}
+    corpus_match = {
+        'document_id': 'shared-doc', 'filename': 'shared.txt', 'chunk_index': 0,
+        'page_number': None, 'text': 'shared result', 'similarity': 0.8,
+        'document_metadata': {},
+    }
+    personal_match = {
+        'document_id': 'personal-doc', 'filename': 'personal.txt', 'chunk_index': 0,
+        'page_number': None, 'text': 'personal result', 'similarity': 0.9,
+        'document_metadata': {},
+    }
 
     connection = MagicMock()
     connection.execute.return_value.fetchall.side_effect = [
-        [corpus_match],
-        [personal_match],
+        [corpus_match.copy()],
+        [personal_match.copy()],
     ]
 
     @contextmanager
@@ -82,7 +90,15 @@ def test_search_uses_query_embeddings_and_safe_sql_parameters(monkeypatch):
         owner, 'question', 'education', limit=2
     )
 
-    assert results == [personal_match, corpus_match]
+    expected_results = []
+    for match in [personal_match, corpus_match]:
+        expected_results.append({
+            **{key: value for key, value in match.items() if key != 'document_metadata'},
+            'authors': [],
+            'source_start_line': None,
+            'source_end_line': None,
+        })
+    assert results == expected_results
     provider.embed_query.assert_called_once_with('question')
     provider.embed_document.assert_not_called()
 

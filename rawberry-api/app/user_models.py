@@ -64,15 +64,83 @@ class ChatSource(BaseModel):
     citation_id: int
     document_id: str
     filename: str
-    authors: list[str] = []
+    authors: list[str] = Field(default_factory=list)
     page_number: int | None = None
     passage: str
 
-class ChatResponse(BaseModel):
+class SourceCitation(BaseModel):
+    """A retrieved passage supplied as context, not proof of answer correctness."""
+
+    document_id: str
+    filename: str = Field(description="Filename exactly as uploaded, from stored document metadata.")
+    page_number: int | None = Field(
+        default=None, ge=1,
+        description="1-based page position in the uploaded PDF, not a printed page label. Null for TXT/DOCX.",
+    )
+    chunk_index: int = Field(ge=0)
+    excerpt: str
+    citation_id: int | None = Field(default=None, ge=1)
+    authors: list[str] = Field(default_factory=list)
+    starts_page: bool | None = Field(default=None, exclude=True)
+    source_start_line: int | None = Field(
+        default=None, ge=1,
+        description="First extracted text line covered by the passage (1-based, inclusive). PDF numbering restarts on each page; TXT/DOCX numbering spans the extracted document. Null when no source map is available.",
+    )
+    source_end_line: int | None = Field(
+        default=None, ge=1,
+        description="Last extracted text line covered by the passage (1-based, inclusive). These are extraction line numbers, not printed PDF line labels or proof of which claims the model used.",
+    )
+
+
+class RetrievalMetadata(BaseModel):
+    retrieval_match_percent: int | None = Field(
+        default=None, ge=0, le=100,
+        description="Highest current-query passage similarity as a whole percentage; not answer confidence. Null when no passages were retrieved or for older messages.",
+    )
+    sources: list[ChatSource] = Field(default_factory=list, description="Sources cited by the visible answer.")
+    retrieved_sources: list[SourceCitation] = Field(
+        default_factory=list, description="All retrieved passages supplied for this question, in retrieval order.",
+    )
+
+
+class VerifiedCitation(SourceCitation):
+    quote: str = Field(description="Complete sentence checked against the retrieved passage after whitespace normalization.")
+
+
+ClaimSupportStatus = Literal["supported", "insufficient", "contradicted"]
+
+
+class ClaimSupport(BaseModel):
+    line: int = Field(ge=1)
+    text: str
+    support_status: ClaimSupportStatus | None = Field(
+        default=None, description="Estimated support based on the model assessment and checked source sentence.",
+    )
+    verified: bool
+    citation: VerifiedCitation | None = None
+    source_quote: VerifiedCitation | None = Field(
+        default=None, description="A checked source quote accompanying the claim separately from the exact-match citation.",
+    )
+    reason: Literal[
+        "no_quote_proposed", "no_matching_complete_sentence", "answer_differs_from_source_quote",
+    ] | None = None
+
+
+class AnswerSupport(BaseModel):
+    percent: int = Field(ge=0, le=100)
+    verified_claims: int = Field(ge=0)
+    claim_support_percent: int | None = Field(default=None, ge=0, le=100)
+    supported_claims: int | None = Field(default=None, ge=0)
+    total_claims: int = Field(ge=1)
+    claims: list[ClaimSupport]
+
+
+class ChatResponse(RetrievalMetadata):
     conversation_id: str
     turn_id: str
     reply: str
-    sources: list[ChatSource] = []
+    answer_support: AnswerSupport | None = None
+
 
 class ChatStatusEvent(BaseModel):
     request_id: str
@@ -90,14 +158,16 @@ class ChatDeltaEvent(BaseModel):
     delta: str
 
 
-class MessageRecord(BaseModel):
+class MessageRecord(RetrievalMetadata):
+    answer_support: AnswerSupport | None = Field(
+        default=None, description="Claim support estimates and exact quote coverage. Null when unavailable.",
+    )
     id: str
     turn_id: str
     role: Literal["user", "assistant"]
     content: str
     status: Literal["pending", "completed", "failed"]
     created_at: datetime
-    sources: list[ChatSource] = []
 
 UserId = Annotated[str, StringConstraints(pattern=r'^[!-~]{1,128}$')]
 

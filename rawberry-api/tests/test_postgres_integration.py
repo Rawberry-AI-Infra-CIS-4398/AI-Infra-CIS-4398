@@ -45,9 +45,8 @@ def database_url(monkeypatch):
     try:
         with psycopg.connect(url, autocommit=True) as connection:
             connection.execute((root / "init/schema.sql").read_text())
-            connection.execute(
-                (root / "migrations/retrieval_metadata_002.sql").read_text()
-            )
+            for migration in sorted((root / "migrations").glob("*.sql")):
+                connection.execute(migration.read_text())
         yield url
     finally:
         with psycopg.connect(base_url, autocommit=True) as admin:
@@ -150,7 +149,7 @@ def test_uploaded_pdf_is_embedded_and_answers_chat_with_its_page(database_url):
         conversation_id = client.post('/conversations', json={'domain': 'education', 'title': 'PDF'}).json()['id']
         chat = client.post('/chat', json={'conversation_id': conversation_id, 'message': 'zebra migration?'})
         assert 'zebra migration patterns' in chat_result(chat)['reply']
-    
+
     shared_results = repository.search_chat_chunks('bob', 'zebra migration', 'education')
     assert shared_results[0]['document_id'] == uploaded.json()[0]['document_id']
     assert repository.search_chat_chunks('bob', 'zebra migration', 'medical') == []
@@ -197,12 +196,8 @@ def test_model_context_is_bounded_while_postgres_history_stays_complete(database
         store,
         'search_chat_chunks',
         MagicMock(return_value=[
-            {
-                'document_id': 'test-document',
-                'filename': 'notes.txt',
-                'text': 'Test document context',
-                'similarity': 0.9,
-            }
+            {'document_id': 'test-doc', 'filename': 'test.txt', 'chunk_index': 0,
+             'text': 'Test document context', 'similarity': 0.9}
         ]),
     )
     app = create_app(store=store)
@@ -227,10 +222,8 @@ def test_model_context_is_bounded_while_postgres_history_stays_complete(database
         assert ask(client, identifier, 'Current question').status_code == 200
         prompt, = model.stream_reply.call_args.args
         context, current = prompt.split('\nCurrent message:\n')
-        assert current == (
-            'Use the following document context to answer the question: '
-            '[1] Test document context. Question: Current question'
-        )
+        assert 'Test document context' in current
+        assert current.endswith('Question: Current question')
         assert [json.loads(line) for line in context.splitlines()[1:]] == [
             {'user': message, 'assistant': 'Recorded answer'} for message in messages[-expected_turns:]
         ]
