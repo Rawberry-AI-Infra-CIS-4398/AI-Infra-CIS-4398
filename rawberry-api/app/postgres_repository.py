@@ -292,6 +292,74 @@ class PostgresRepository:
                 "FROM chat_turn WHERE session_id = %s ORDER BY ordinal", (session_id,),
             ).fetchall()
             return messages_from_turns(turns)
+    
+
+    _TIMELINE_TURNS_SQL = (
+        "SELECT id::text AS turn_id, ordinal, status, created_at, completed_at, "
+        "left(prompt, 200) AS prompt_preview, left(reply, 300) AS reply_preview "
+        "FROM chat_turn WHERE session_id = %s AND ordinal > %s "
+        "ORDER BY ordinal LIMIT %s"
+    )
+
+    @classmethod
+    def _build_timeline(cls, connection, conversation: dict[str, Any],
+                        limit: int, after_ordinal: int) -> dict[str, Any]:
+        """Return one page of ordered timeline events for a conversation row."""
+        session_id = conversation.pop('session_id')
+        # Fetch one extra row to learn whether another page exists.
+        turns = connection.execute(
+            cls._TIMELINE_TURNS_SQL, (session_id, after_ordinal, limit + 1),
+        ).fetchall()
+        has_more = len(turns) > limit
+        turns = turns[:limit]
+
+        events = []
+        if after_ordinal == 0:
+            events.append({'type': 'session_created', 'occurred_at': conversation['created_at']})
+        for turn in turns:
+            events.append({
+                'type': 'turn',
+                'occurred_at': turn['created_at'],
+                'turn_id': turn['turn_id'],
+                'ordinal': turn['ordinal'],
+                'status': turn['status'],
+                'prompt_preview': turn['prompt_preview'],
+                'reply_preview': turn['reply_preview'],
+                'completed_at': turn['completed_at'],
+            })
+        return {**conversation, 'events': events, 'has_more': has_more,
+                'next_after_ordinal': turns[-1]['ordinal'] if has_more else None}
+
+    def get_conversation_timeline(self, user_id: str, conversation_id: str,
+                                  limit: int = 50, after_ordinal: int = 0) -> dict[str, Any]:
+        with self._connection() as connection:
+            # No FOR UPDATE: reading a timeline shouldn't block an in-progress chat turn.
+            conversation = connection.execute(
+                "SELECT id AS session_id, public_id::text AS id, title, domain, description, "
+                "created_ts AS created_at, updated_ts AS updated_at FROM chat_session "
+                "WHERE user_id = %s AND public_id::text = %s "
+                "AND updated_ts > CURRENT_TIMESTAMP - (%s * INTERVAL '1 second')",
+                (user_id, conversation_id, CONVERSATION_TTL_SECONDS),
+            ).fetchone()
+            if conversation is None:
+                raise ResourceNotFound()
+            return self._build_timeline(connection, conversation, limit, after_ordinal)
+
+    def get_shared_timeline(self, user_id: str, conversation_id: str,
+                            limit: int = 50, after_ordinal: int = 0) -> dict[str, Any]:
+        with self._connection() as connection:
+            # Same 404 for never shared, revoked, or expired, like get_shared_conversation.
+            conversation = connection.execute(
+                "SELECT s.id AS session_id, s.public_id::text AS id, s.title, s.domain, s.description, "
+                "s.created_ts AS created_at, s.updated_ts AS updated_at "
+                "FROM chat_session_access a JOIN chat_session s ON s.id = a.session_id "
+                "WHERE a.user_id = %s AND NOT a.is_deleted AND s.public_id::text = %s "
+                "AND s.updated_ts > CURRENT_TIMESTAMP - (%s * INTERVAL '1 second')",
+                (user_id, conversation_id, CONVERSATION_TTL_SECONDS),
+            ).fetchone()
+            if conversation is None:
+                raise ResourceNotFound()
+            return self._build_timeline(connection, conversation, limit, after_ordinal)
 
     def start_turn(self, user_id: str, conversation_id: str, message: str) -> dict[str, Any]:
         with self._connection() as connection:
