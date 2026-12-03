@@ -1,0 +1,50 @@
+[
+  {
+    "name": "Three supported claims out of five",
+    "question": "Who attended the surrender in place of General Cornwallis, the commander of British forces in Virginia?",
+    "expectedPercent": 60,
+    "pdfPage": 1,
+    "claims": [
+      ["General Cornwallis sent a deputy in his place.", "Ch. 5 Brinkley 14.pdf", "He sent a deputy in his place.", "supported"],
+      ["General Cornwallis did not attend the surrender in person.", "Ch. 5 Brinkley 14.pdf", "did not himself attend the surrender.", "supported"],
+      ["British troops formally surrendered at Yorktown on October 19, 1781.", "Ch. 5 Brinkley 14.pdf", "formal surrender of British troops at Yorktown on October 19, 1781.", "supported"],
+      ["The passage states the deputy's name.", "Ch. 5 Brinkley 14.pdf", "He sent a deputy in his place.", "insufficient"],
+      ["The ceremony started at noon.", null, null, null]
+    ]
+  },
+  {
+    "name": "APUSH excerpt",
+    "question": "What did Patriots use committees of safety to do in farm communities?",
+    "expectedPercent": 100,
+    "pdfPage": 6,
+    "claims": [
+      ["Patriots formed committees of safety to collect taxes.", "apush_cropped.pdf", "formed committees of safety to collect taxes", "supported"]
+    ]
+  },
+  {
+    "name": "Securing Victory excerpt",
+    "question": "According to this excerpt, what changed in 1783? The British certainly did not recognize the Declaration or the claim that the United States was a new independent republic—nor did much of the world. The events of 1783 affirmed the promises and claims of the Declaration. It set them as the ideological foundation for a new nation, and in doing so it gave them international recognition and established them as civil-military norms.",
+    "expectedPercent": 100,
+    "pdfPage": 95,
+    "claims": [
+      ["The events of 1783 affirmed the Declaration's promises and claims.", "SECURING_Victory.pdf", "1783 affirmed the promises and claims of the Declaration.", "supported"]
+    ]
+  },
+  {
+    "name": "Checked contradiction",
+    "question": "Does this excerpt say that 1783 repudiated the Declaration? The British certainly did not recognize the Declaration or the claim that the United States was a new independent republic—nor did much of the world. The events of 1783 affirmed the promises and claims of the Declaration. It set them as the ideological foundation for a new nation, and in doing so it gave them international recognition and established them as civil-military norms.",
+    "expectedPercent": 0,
+    "pdfPage": 95,
+    "claims": [
+      ["The events of 1783 repudiated the Declaration's promises.", "SECURING_Victory.pdf", "affirmed the promises and claims of the Declaration.", "contradicted"]
+    ]
+  },
+  {
+    "name": "No assessable claim",
+    "question": "Who was Robert Gassaway of Frederick County, Maryland, when Patriots demanded his allegiance?",
+    "expectedPercent": null,
+    "claims": [
+      ["The passage describes Gassaway's later political career.", null, null, null]
+    ]
+  }
+]

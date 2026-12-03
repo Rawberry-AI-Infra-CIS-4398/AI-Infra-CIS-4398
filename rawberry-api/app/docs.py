@@ -1,4 +1,4 @@
-"""Swagger UI with a local, size-aware multipart upload transport."""
+"""Swagger UI with bulk uploads and a chat response summary."""
 import json
 from pathlib import Path
 
@@ -12,6 +12,10 @@ def register_docs(app: FastAPI) -> None:
     def upload_client():
         return FileResponse(Path(__file__).parent / 'static' / 'upload-client.js', media_type='text/javascript')
 
+    @app.get('/static/chat-summary.js', include_in_schema=False)
+    def chat_summary():
+        return FileResponse(Path(__file__).parent / 'static' / 'chat-summary.js', media_type='text/javascript')
+
     @app.get('/docs', include_in_schema=False)
     def docs(request: Request):
         prefix = request.scope.get('root_path', '').rstrip('/')
@@ -23,6 +27,8 @@ def register_docs(app: FastAPI) -> None:
         html = response.body.decode()
         script_url = json.dumps(prefix + '/static/upload-client.js')
         html = html.replace('<script src=', f'<script src={script_url}></script>\n    <script src=', 1)
+        summary_url = json.dumps(prefix + '/static/chat-summary.js')
+        html = html.replace('</body>', f'<script src={summary_url}></script>\n</body>', 1)
         html = html.replace('const ui = SwaggerUIBundle({',
                             'const ui = SwaggerUIBundle({\nrequestInterceptor: RAWBerryUploads.requestInterceptor,', 1)
         html = html.replace('<div id="swagger-ui">',

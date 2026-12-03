@@ -5,6 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.api.routes import get_chat_service
+from app.conversation import CONVERSATION_TTL_SECONDS
 from app.main import create_app
 from app.repository import ResourceNotFound
 from app.services.chat_service import ChatService
@@ -12,9 +13,9 @@ from app.store import InMemoryStore
 
 
 @pytest.mark.parametrize('age,expired', [
-    (timedelta(days=7) - timedelta(microseconds=1), False),
-    (timedelta(days=7), True),
-    (timedelta(days=7, hours=1), True),
+    (timedelta(seconds=CONVERSATION_TTL_SECONDS) - timedelta(microseconds=1), False),
+    (timedelta(seconds=CONVERSATION_TTL_SECONDS), True),
+    (timedelta(seconds=CONVERSATION_TTL_SECONDS + 1), True),
 ])
 def test_expiration_boundary_and_api_enforcement(monkeypatch, age, expired):
     store = InMemoryStore()
@@ -56,7 +57,7 @@ def test_activity_extends_ttl_and_cleanup_preserves_other_data(monkeypatch):
     turn = store.start_turn('alice', active, 'Question')
     clock[0] += timedelta(minutes=1)
     store.finish_turn('alice', active, turn['id'], 'Answer')
-    clock[0] += timedelta(hours=1)
+    clock[0] = datetime(2026, 1, 8, 12, tzinfo=timezone.utc)
     assert [c['id'] for c in store.list_conversations('alice')] == [active]
     assert store.purge_expired_conversations(batch_size=1) == 1
     assert store.purge_expired_conversations() == 1
@@ -79,7 +80,7 @@ def test_cleanup_protects_recent_pending_turn_but_not_abandoned_turn(monkeypatch
     monkeypatch.setattr(store, '_now', lambda: now)
     identifier = store.create_conversation('alice', 'Pending')['id']
     store.start_turn('alice', identifier, 'Question')
-    store._conversations[identifier]['updated_at'] = now - timedelta(days=7)
+    store._conversations[identifier]['updated_at'] = now - timedelta(seconds=CONVERSATION_TTL_SECONDS + 1)
     assert store.purge_expired_conversations() == 0
     monkeypatch.setattr(store, '_now', lambda: now + timedelta(minutes=5))
     assert store.purge_expired_conversations() == 1

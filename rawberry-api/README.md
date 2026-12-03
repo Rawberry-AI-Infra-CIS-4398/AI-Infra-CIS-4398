@@ -37,7 +37,7 @@ Set environment variables before starting the API; `.env` files are not loaded a
 | `GEMINI_MODEL` | Chat model; defaults to `gemini-2.5-flash`. |
 
 PostgreSQL mode requires the supplied database schema and Vertex AI access for
-embeddings, even when chat responses are mocked. The API does not apply migrations.
+embeddings, even when chat responses are mocked. Apply the baseline schema and all numbered migrations before startup; the API does not apply migrations.
 Local development uses Application Default Credentials; Cloud Run uses its service account.
 
 Production startup fails if `DATABASE_URL` is missing, mock chat is enabled or
@@ -77,11 +77,13 @@ reject extra fields; identity belongs in the header, not the body.
 | `GET /conversations` | List the current user's non-expired conversations. |
 | `DELETE /conversations/{conversation_id}` | Permanently delete an owned conversation, its messages, and sharing access. |
 | `GET /conversations/{conversation_id}/messages` | Read the owner's saved conversation messages. |
+| `GET /conversations/{conversation_id}/timeline` | Read a paginated timeline of an owned conversation. |
 | `POST /chat` | Stream progress updates and Gemini answer chunks over SSE, then save the completed exchange. |
 | `PUT /conversations/{conversation_id}/shares` | Replace the users granted read-only access to an owned conversation. |
 | `GET /conversations/{conversation_id}/shares` | List users granted access to an owned conversation. |
 | `GET /shared` | List conversations shared with the current user. |
 | `GET /shared/{conversation_id}` | Read a conversation and its messages shared with the current user. |
+| `GET /shared/{conversation_id}/timeline` | Read a paginated timeline of a conversation shared with the current user. |
 | `GET /docs` | Open the interactive Swagger API documentation. |
 | `GET /redoc` | Open the ReDoc API reference. |
 | `GET /openapi.json` | Return the machine-readable OpenAPI specification. |
@@ -114,6 +116,94 @@ Between those statuses,
 `delta` events carry answer text as Gemini generates it. Append each `delta` to
 the displayed answer; chunk boundaries may split words and do not necessarily
 match individual tokens.
+
+The completed status includes `conversation_id`, `turn_id`, `reply`,
+`retrieval_match_percent`, `sources`, `retrieved_sources`, and `answer_support` in its `response` object.
+
+`retrieval_match_percent` is the highest current-question passage similarity multiplied
+by 100, rounded to the nearest whole percent (ties to even). It describes retrieval
+relevance, not model confidence, factual accuracy, or verified answer support. No
+retrieved passages means `null` and empty source lists. The API streams an
+insufficient-context reply without calling Gemini.
+In-memory hash retrieval and PostgreSQL model embeddings can produce different scores.
+
+`sources` lists the passages referenced by inline citations such as `[1]`.
+Each entry keeps the existing chat citation fields, including `citation_id`,
+`authors`, and `passage`. `retrieved_sources` lists every passage supplied to the
+model (up to the existing
+three-passage limit), in retrieval order. `filename` is exactly the uploaded filename,
+read from storage. The model receives these source labels beside the passages and is
+instructed to use them when asked about filenames and locations.
+Each entry includes `document_id`, `filename`,
+`page_number` (null for TXT/DOCX), zero-based `chunk_index`, and `excerpt` (the supplied
+chunk text), `source_start_line`, and `source_end_line` (inclusive, starting at 1).
+PDF line numbers refer to extracted text and restart on each page; TXT/DOCX line
+numbers span the extracted document. They may differ from visual wrapping or printed
+line labels in the PDF. Blank lines count toward the original extracted locations,
+even when cleaning collapses them. These ranges cover the supplied passage, rather
+than identifying exactly which lines the model relied on. Line ranges are null for
+older documents without a saved extraction map; re-uploading a document creates one.
+Multiple passages can reference the same document. This is a context
+list, not a list of verified supporting claims. Earlier conversation context is not
+included in the current score or source list.
+
+Swagger displays **Claim support** immediately below **Retrieval match**.
+Claim support is `claim_support_percent`, the percentage of all factual answer lines
+judged supported. For example, three supported claims out of five score 60%.
+Partial scores round to a whole percentage between 1% and 99%. Paraphrases qualify
+when a quote checks out against the retrieved passage and Gemini assesses it as
+supporting the whole claim. Digit-written values in the answer must appear in the
+quoted text and its enclosing sentence. Claims with conflicting, missing, or
+insufficient evidence count toward the total and receive zero credit. This is a
+model estimate.
+
+Gemini proposes evidence and assessments in a trailing section of the same
+streamed response. RAWBerry keeps that section out of the visible reply and
+checks each quote against its cited passage after normalizing whitespace.
+A clause can earn full credit when it matches within one complete source sentence.
+RAWBerry skips a clipped sentence candidate when it cannot establish the left
+boundary. Each assessed claim has a `support_status`, and Swagger displays the
+enclosing source sentence with the filename and PDF page when available.
+
+The existing `answer_support.percent` and `verified_claims` fields measure exact
+quote coverage. A `citation` accompanies a match between the answer and a
+complete source sentence. The `source_quote` field carries a separately checked
+quote when its wording differs. The `reason` field preserves the outcome of the
+exact quote check.
+
+A completed answer shows **Unavailable** when RAWBerry cannot assess any claim.
+This includes answers with no factual claims, no retrieved passages, or no
+assessments backed by checked evidence. A completed check with no supported
+claims displays **0%**. Older turns keep their exact quote scores and show Claim
+support as unavailable when they lack claim assessments.
+
+```json
+{
+  "conversation_id": "550e8400-e29b-41d4-a716-446655440000",
+  "turn_id": "550e8400-e29b-41d4-a716-446655440001",
+  "reply": "The registry code is PINE-724.",
+  "retrieval_match_percent": 83,
+  "answer_support": null,
+  "sources": [],
+  "retrieved_sources": [{
+    "document_id": "550e8400-e29b-41d4-a716-446655440002",
+    "filename": "registry.pdf",
+    "page_number": 2,
+    "chunk_index": 1,
+    "excerpt": "The registry code is PINE-724.",
+    "source_start_line": 12,
+    "source_end_line": 12
+  }]
+}
+```
+
+The same fields appear in the stream's completed `response` and are saved with the
+answer for history and shared conversation reads. User messages and older assistant
+messages without retrieval metadata have `retrieval_match_percent: null` and
+`answer_support: null`. History preserves existing inline citations and returns
+saved retrieval snapshots when available, without rerunning retrieval.
+The stream reports progress and answer deltas; clients must inspect its final status
+event to determine success.
 
 ```text
 event: delta
@@ -152,6 +242,39 @@ Each conversation uses its own history and retrieves sources from its selected
 shared corpus. Set response preferences using `PUT /me/system-prompt` with
 `{"prompt":"Keep answers concise."}`; an empty prompt clears them. Preferences
 apply to subsequent turns across the user's conversations.
+
+## Conversation timelines
+
+Use `GET /conversations/{conversation_id}/timeline` with the owner's `X-User-ID`,
+or `GET /shared/{conversation_id}/timeline` with a recipient's `X-User-ID` and an
+active sharing grant. Both return 404 for missing or expired conversations and
+for callers without the required access. Revoking sharing removes timeline access.
+These endpoints are read-only and do not extend the conversation's inactivity period.
+
+Both accept optional query parameters:
+
+| Parameter | Default | Meaning |
+| --- | --- | --- |
+| `limit` | 50 | Maximum turns per page, from 1 to 200. |
+| `after_ordinal` | 0 | Return turns whose ordinal is greater than this nonnegative number. |
+
+For example, request `/conversations/{conversation_id}/timeline?limit=20`.
+When `has_more` is true, pass `next_after_ordinal` as the next request's
+`after_ordinal`. The last page has `has_more: false` and `next_after_ordinal: null`.
+Invalid pagination parameters return 422.
+
+The response includes `id`, `title`, `domain`, `description`, `created_at`,
+`updated_at`, and `events`. The first page (`after_ordinal=0`) includes a
+`session_created` event in addition to up to `limit` turn events. Turns are ordered
+by ordinal and include `turn_id`, `occurred_at`, `status`, `completed_at`,
+`prompt_preview` (up to 200 characters), and `reply_preview` (up to 300 characters).
+An empty conversation has only its creation event on the first page.
+
+Pending turns have null reply previews and completion timestamps. Failed turns
+have null reply previews. To refresh a pending turn after generation finishes,
+request its page again using the same cursor; advancing past its ordinal does
+not return later updates to that turn. Use the existing messages endpoints for
+full message content.
 
 ## Document uploads
 

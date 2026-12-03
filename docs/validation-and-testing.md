@@ -2,7 +2,7 @@
 
 The normal CI suite runs the API and retrieval tests with mocked chat generation
 and a disposable pgvector PostgreSQL service. PostgreSQL integration tests create
-and drop isolated schemas from `rawberry-db/init/schema.sql`; never point
+and drop isolated schemas from `rawberry-db/init/schema.sql` plus numbered migrations; never point
 `TEST_DATABASE_URL` at a shared database.
 
 ## Backend and database suites
@@ -127,6 +127,10 @@ schema and start the local API with deterministic chat and embeddings:
 ```bash
 docker exec -i rawberry-validation-pg16 psql -U postgres -d rawberry_test \
   -v ON_ERROR_STOP=1 < rawberry-db/init/schema.sql
+docker exec -i rawberry-validation-pg16 psql -U postgres -d rawberry_test \
+  -v ON_ERROR_STOP=1 < rawberry-db/migrations/retrieval_metadata_002.sql
+docker exec -i rawberry-validation-pg16 psql -U postgres -d rawberry_test \
+  -v ON_ERROR_STOP=1 < rawberry-db/migrations/answer_support_003.sql
 env -u DATABASE_URL PYTHONPATH=rawberry-api DEVELOPER_UPLOAD_API_KEY=test-upload-key \
   TEST_DATABASE_URL=postgresql://postgres:contract-local-only@127.0.0.1:55432/rawberry_test \
   python -B tests/e2e/serve_demo.py
@@ -139,8 +143,9 @@ from `tests/e2e` with the same Python environment activated:
 PLAYWRIGHT_HEADLESS=true npm test -- specs/rawberry-swagger.spec.js specs/rawberry-demo.spec.js
 ```
 
-Expect two Swagger browser tests and one HTTP test. Stop the server with Ctrl+C
+Expect four Swagger browser tests and one HTTP test. Stop the server with Ctrl+C
 and remove the disposable database with `docker stop rawberry-validation-pg16`.
+If port 8000 is occupied, set `RAWBERRY_DEMO_PORT` for both the demo and Playwright.
 
 ### Feature steps
 
@@ -151,3 +156,61 @@ and remove the disposable database with `docker stop rawberry-validation-pg16`.
 | Conversation context | Ask a follow-up that refers to the first question. In the local rehearsal, the mock reply shows the earlier turn. PostgreSQL tests exercise the 10 completed turn cap and 12,000-character history budget while retaining the full transcript. |
 | Sharing | In RAWBerry `/docs`, use the owner's ID to `PUT /conversations/{id}/shares` with `{"user_ids":["demo-recipient"]}`. Read `GET /shared/{id}` as the recipient. Clear the list and repeat the recipient read to show the `404`. The API supports recipient permissions. Shareable URLs have no route in this build. |
 | Document processing | Use the developer key to upload synthetic PDF, DOCX, and TXT files to the medical and education corpora. Check the chunk count and ask a question in the matching conversation domain. The Swagger rehearsal verifies both upload routes and corpus isolation. |
+
+## Retrieval match, claim support, and source citations in Swagger
+
+After applying the database migration and starting the updated API, open `/docs`.
+Upload a short TXT or PDF using `POST /uploadedu` and `X-Developer-Key`, create an
+education conversation with `X-User-ID`, and send its ID and a question to `/chat`.
+Check `retrieval_match_percent` and `retrieved_sources`. Filenames and IDs must match the
+upload, PDF pages use their original page numbers, and TXT/DOCX pages are null.
+Check `source_start_line` and `source_end_line` against the extracted passage: they
+are inclusive and start at 1, restarting per PDF page. A five-line passage with
+repeated blank lines should still end at source line 5 even if cleaning removes
+one blank line. Documents without extraction maps return null line ranges.
+These ranges are extracted text locations, not printed PDF line labels.
+Use a complete uploaded sentence as the question for a 100% retrieval match.
+The local demo returns that sentence verbatim with a verified citation. Check
+that **Claim support: 100% · 1 of 1 claims supported** appears directly below
+**Retrieval match**. The Swagger test also checks a supported paraphrase with a
+valid source quote. Expect **100% Claim support** and the full cited sentence.
+Inspect the `delta` events for the visible answer. The completed event carries
+the score, claim assessments, and source locations.
+
+Read `/conversations/{conversation_id}/messages`, then share the conversation and
+read `/shared/{conversation_id}` as the recipient. Assistant metadata must match
+the completed `/chat` SSE response. With an empty corpus, expect unavailable
+scores and an empty source list. Claim support is a model estimate grounded in
+checked quotes. Readers can inspect the citations to assess disagreements.
+
+The local browser scenario is `tests/e2e/specs/rawberry-swagger.spec.js`:
+
+```bash
+cd tests/e2e
+PLAYWRIGHT_HEADLESS=true npm test -- specs/rawberry-swagger.spec.js
+```
+
+### Run the three-PDF Claim support test
+
+This optional test uses `Ch. 5 Brinkley 14.pdf`, `apush_cropped.pdf`, and
+`SECURING_Victory.pdf` from one local directory. The PDFs are supplied locally.
+The demo server keeps uploads and chat history in memory and uses deterministic
+model replies. Start it from the repository root:
+
+```bash
+env -u DATABASE_URL PYTHONPATH=rawberry-api USE_MOCK_CHAT=true \
+  DEVELOPER_UPLOAD_API_KEY=test-upload-key RAWBERRY_DEMO_PORT=8543 \
+  python -B tests/e2e/serve_demo.py --personal-pdfs
+```
+
+From `tests/e2e`, run the browser test. Set `PLAYWRIGHT_HEADLESS=false` to watch it
+in Chromium, or use `true` for a headless run.
+
+```bash
+RAWBERRY_PDF_DIR=/absolute/path/to/pdfs RAWBERRY_DEMO_PORT=8543 PLAYWRIGHT_HEADLESS=false \
+  npm test -- specs/rawberry-swagger.spec.js --grep 'five claim support cases'
+```
+
+Swagger uploads and indexes each PDF, then checks five chat responses. The
+expected scores are 60%, 100%, 100%, 0%, and Unavailable. The test verifies that
+completed responses and saved history carry the same claim assessments.
