@@ -26,17 +26,25 @@ EVIDENCE_INSTRUCTION = (
     f'After the visible answer, write {EVIDENCE_MARKER} on its own line followed by a JSON array. '
     'Each entry must have "line" (the 1-based visible line number, counting blank lines), '
     '"source" (the 1-based position in Document sources), and "quote" (verbatim text from that passage). '
-    'For each factual line, quote a relevant complete source sentence or a clause from within one, '
-    'preserving the source wording and punctuation even if the visible answer uses different wording. '
-    'Assess the quote in the context of its full sentence, including any negation or conditions. '
+    'For each factual line, copy a relevant clause, sentence, or consecutive sentences from one passage. '
+    'Copy the stored wording and punctuation even if the passage contains formatting errors. '
+    'Assess the quote in the context of its full sentences, including any negation or conditions. '
     'Include "assessment": "supported" only when the evidence backs the whole factual line, including '
     'its names, dates, numbers, and qualifications. Use "insufficient" for partial or ambiguous evidence, '
     'or "contradicted" and cite the conflicting sentence when a passage explicitly disagrees with the claim. '
     'Use [] when there are no proposed citations. Output nothing after the JSON.'
 )
 
-_SENTENCE_END = re.compile(r'''[.!?]+["'”’)\]]*(?= |$)''')
-_ABBREVIATION = re.compile(r'\b(?:Mr|Mrs|Ms|Dr|Prof|St|vs|e\.g|i\.e|(?<!°)[A-Za-z])\.$', re.IGNORECASE)
+_SENTENCE_TERMINATOR = r'''[.!?]+["'”’)\]]*'''
+_SENTENCE_END = re.compile(_SENTENCE_TERMINATOR + r'(?= |$)')
+# Extracted text can lose the space between a terminator and a capitalized word.
+_SUPPORT_SENTENCE_END = re.compile(_SENTENCE_TERMINATOR + r'(?= |$|[A-Z][a-z])')
+_ABBREVIATION = re.compile(
+    r'\b(?:Mr|Mrs|Ms|Dr|Prof|St|vs|e\.g|i\.e|(?<!°)[A-Za-z])\.$',
+    re.IGNORECASE,
+)
+_SUPPORT_ABBREVIATION = re.compile(r'\b(?:Gen|Col|Lt|Capt|Gov)\.$', re.IGNORECASE)
+_TYPOGRAPHIC_QUOTES = str.maketrans('‘’“”', "''\"\"")
 
 
 def visible_deltas(stream: Iterator[str], evidence: list[str]) -> Iterator[str]:
@@ -63,35 +71,49 @@ def visible_deltas(stream: Iterator[str], evidence: list[str]) -> Iterator[str]:
         yield pending
 
 
-def _complete_sentences(excerpt: str, *, starts_page: bool = True) -> set[str]:
+def _complete_sentence_spans(
+    text: str, *, starts_page: bool, flexible: bool = False,
+) -> list[tuple[int, int]]:
     # shortcut: punctuation and common abbreviations approximate sentence boundaries,
     # upgrade if extracted passages require language-aware sentence segmentation.
-    text = ' '.join(excerpt.split())
-    sentences = set()
+    sentences = []
     start = 0
-    for end in _SENTENCE_END.finditer(text):
-        sentence = text[start:end.end()].strip()
-        if _ABBREVIATION.search(sentence):
+    sentence_end = _SUPPORT_SENTENCE_END if flexible else _SENTENCE_END
+    for end in sentence_end.finditer(text):
+        sentence = text[start:end.end()]
+        if _ABBREVIATION.search(sentence) or (flexible and _SUPPORT_ABBREVIATION.search(sentence)):
             continue
         # Overlapping chunks can begin mid-sentence. A page start or an
         # earlier terminator inside this excerpt establishes a left boundary.
         if (starts_page or start > 0) and any(char.isalnum() for char in sentence):
-            sentences.add(sentence)
+            sentences.append((start, end.end()))
         start = end.end()
+        if text[start:start + 1] == ' ':
+            start += 1
     return sentences
 
 
-def _enclosing_sentence(quote: str, sentences: set[str]) -> str | None:
+def _enclosing_quote(quote: str, passage: str, sentences: list[tuple[int, int]]) -> str | None:
     if not any(char.isalnum() for char in quote):
         return None
-    excerpt = re.escape(quote)
+    excerpt = re.escape(quote.translate(_TYPOGRAPHIC_QUOTES))
+    # Allow a missing space after sentence punctuation. Keep spaces inside words
+    # and phrases significant because silently joining words can change meaning.
+    excerpt = re.sub(r'(?<=[.!?])(?:\\ )?(?=[A-Z][a-z])', ' ?', excerpt)
     if quote.endswith('.'):
         # A clause may carry the answer's final period instead of the source separator.
-        excerpt = re.escape(quote[:-1]) + r'(?:\.|(?=[,;:]))'
-    pattern = re.compile(r'(?<!\w)' + excerpt + r'(?!\w)')
-    matches = [sentence for sentence in sentences if pattern.search(sentence)]
-    # A unique bounded sentence lets readers check surrounding qualifications.
-    return matches[0] if len(matches) == 1 else None
+        excerpt = excerpt[:-2] + r'(?:\.(?=\W|$|[A-Z][a-z])|(?=[,;:]))'
+    else:
+        excerpt += r'(?!\w)'
+    pattern = re.compile(r'(?<!\w)' + excerpt)
+    contexts = set()
+    for match in pattern.finditer(passage.translate(_TYPOGRAPHIC_QUOTES)):
+        start = next((start for start, end in sentences if start <= match.start() < end), None)
+        end = next((end for start, end in sentences if start < match.end() <= end), None)
+        if start is not None and end is not None:
+            contexts.add(passage[start:end])
+    # Keep the original source wording and surrounding qualifications for readers.
+    return contexts.pop() if len(contexts) == 1 else None
 
 
 _NUMERAL = re.compile(r'(?<![\d.])(?:(?<!\w)[+\-−])?(?:\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)')
@@ -140,12 +162,15 @@ def score_answer(reply: str, evidence: list[str], sources: list[SourceCitation])
     if not isinstance(proposals, list):
         return None
 
-    sentences = [
-        _complete_sentences(source.excerpt, starts_page=(
-            source.starts_page if source.starts_page is not None else source.chunk_index == 0
-        ))
-        for source in sources
-    ]
+    passages = []
+    for source in sources:
+        passage = ' '.join(source.excerpt.split())
+        starts_page = source.starts_page if source.starts_page is not None else source.chunk_index == 0
+        exact_sentences = {
+            passage[start:end] for start, end in _complete_sentence_spans(passage, starts_page=starts_page)
+        }
+        support_spans = _complete_sentence_spans(passage, starts_page=starts_page, flexible=True)
+        passages.append((passage, exact_sentences, support_spans))
     verified = {}
     source_quotes = {}
     proposed_claims = set()
@@ -179,15 +204,15 @@ def score_answer(reply: str, evidence: list[str], sources: list[SourceCitation])
 
         if not source_in_range:
             continue
-        candidates = sentences[source - 1]
-        complete_quote = quote in candidates
-        sentence = quote if complete_quote else None
-        if sentence is None and assessment is not None:
-            sentence = _enclosing_sentence(quote, candidates)
-        if sentence is None:
+        passage, exact_sentences, support_spans = passages[source - 1]
+        complete_quote = quote in exact_sentences
+        context = quote if complete_quote else None
+        if context is None and assessment is not None:
+            context = _enclosing_quote(quote, passage, support_spans)
+        if context is None:
             continue
 
-        citation = VerifiedCitation(**sources[source - 1].model_dump(), quote=sentence)
+        citation = VerifiedCitation(**sources[source - 1].model_dump(), quote=context)
         if complete_quote:
             if quote == claim:
                 verified.setdefault(claim_index, citation)
@@ -196,9 +221,9 @@ def score_answer(reply: str, evidence: list[str], sources: list[SourceCitation])
 
         if assessment is not None:
             if assessment == 'supported':
-                # Check the excerpt and its enclosing sentence so a decimal clipped
+                # Check the excerpt and its enclosing text so a decimal clipped
                 # by the proposed quote cannot pass as a different number.
-                if not _numerals(claim) <= _numerals(quote) & _numerals(sentence):
+                if not _numerals(claim) <= _numerals(quote) & _numerals(context):
                     assessment = 'insufficient'
             previous = assessed_quotes.get(claim_index)
             if previous is None or _ASSESSMENT_PRIORITY[assessment] > _ASSESSMENT_PRIORITY[previous[0]]:

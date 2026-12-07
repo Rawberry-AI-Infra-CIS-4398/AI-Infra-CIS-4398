@@ -30,6 +30,10 @@ class DemoChatClient(MockChatClient):
                     reply = quote
                 elif quote.startswith('Registry marker ') and question == quote.removesuffix('.'):
                     reply = 'The code is ' + quote.rsplit(' is ', 1)[1]
+                elif (question == 'How many patients are in the registry kept by the clerk’s office?'
+                      and quote.startswith('The clerk’s office keeps the registry.')):
+                    reply = 'The registry kept by the clerk’s office lists 25 patients.'
+                    quote = quote.replace('.It', '. It').replace('’', "'")
                 else:
                     continue
                 citation = {'line': 1, 'source': index, 'quote': quote}

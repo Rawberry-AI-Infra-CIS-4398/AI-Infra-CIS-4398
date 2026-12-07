@@ -104,7 +104,7 @@ class RetrievalMetadata(BaseModel):
 
 
 class VerifiedCitation(SourceCitation):
-    quote: str = Field(description="Complete sentence checked against the retrieved passage after whitespace normalization.")
+    quote: str = Field(description="One or more complete sentences from the retrieved passage around the checked quote.")
 
 
 ClaimSupportStatus = Literal["supported", "insufficient", "contradicted"]
@@ -114,7 +114,7 @@ class ClaimSupport(BaseModel):
     line: int = Field(ge=1)
     text: str
     support_status: ClaimSupportStatus | None = Field(
-        default=None, description="Estimated support based on the model assessment and checked source sentence.",
+        default=None, description="Estimated support based on the model assessment and checked source quote.",
     )
     verified: bool
     citation: VerifiedCitation | None = None
