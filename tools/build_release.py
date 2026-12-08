@@ -9,6 +9,9 @@ import shutil
 import subprocess
 import sys
 import zipfile
+from importlib import metadata
+
+from release_audit import audit_archive, scrub_bundle, scrub_path_prefixes
 
 
 def main():
@@ -31,6 +34,13 @@ def main():
     if not (stage / 'app/__init__.py').exists():
         (stage / 'app/__init__.py').touch()
     shutil.copy2(root / 'tools/release_launcher.py', stage / 'release_launcher.py')
+    # Remove a generic user-profile example in Click's docstring before freezing.
+    # This copies the installed dependency; the build environment stays untouched.
+    import click
+    shutil.copytree(Path(click.__file__).parent, stage / 'click', dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
+    click_utils = stage / 'click/utils.py'
+    click_utils.write_bytes(scrub_path_prefixes(click_utils.read_bytes()))
     command = [sys.executable, '-m', 'PyInstaller', '--noconfirm', '--onedir', '--console',
                '--name', 'RAWBerry', '--distpath', str(root / 'dist'), '--workpath', str(build / 'work'),
                '--specpath', str(build), '--paths', str(stage),
@@ -55,7 +65,7 @@ def main():
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(root / relative, target)
     source = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=root, text=True).strip()
-    frozen = subprocess.check_output([sys.executable, '-m', 'pip', 'freeze'], text=True)
+    frozen = '\n'.join(sorted(f'{d.metadata["Name"]}=={d.version}' for d in metadata.distributions())) + '\n'
     (bundle / 'DEPENDENCIES.txt').write_text(frozen, encoding='utf-8')
     (bundle / 'BUILD-INFO.json').write_text(json.dumps({
         'version': args.version, 'platform': label, 'architecture': architecture,
@@ -64,10 +74,14 @@ def main():
         'built_at_utc': datetime.now(timezone.utc).isoformat(),
     }, indent=2), encoding='utf-8')
     archive = root / 'dist' / f'RAWBerry-v{args.version}-{label}-{architecture}.zip'
+    scrub_bundle(bundle)
     with zipfile.ZipFile(archive, 'w', compression=zipfile.ZIP_DEFLATED) as zipped:
         for file in sorted(bundle.rglob('*')):
             if file.is_file():
                 zipped.write(file, file.relative_to(bundle.parent))
+    audit = audit_archive(archive)
+    if audit['status'] != 'passed':
+        raise RuntimeError('Release audit failed; inspect with tools/release_audit.py. Do not publish.')
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     archive.with_suffix('.zip.sha256').write_text(f'{digest}  {archive.name}\n', encoding='ascii')
     print(f'Created {archive}\nSHA256 {digest}')

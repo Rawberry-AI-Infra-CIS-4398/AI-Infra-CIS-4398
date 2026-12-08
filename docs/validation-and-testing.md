@@ -14,14 +14,14 @@ root with the Python environment activated:
 docker run --detach --rm --name rawberry-validation-pg16 \
   --publish 127.0.0.1:55432:5432 \
   --env POSTGRES_DB=rawberry_test --env POSTGRES_USER=postgres \
-  --env POSTGRES_PASSWORD=contract-local-only pgvector/pgvector:pg16
+  --env POSTGRES_PASSWORD=local-test-only pgvector/pgvector:pg16
 docker exec rawberry-validation-pg16 pg_isready -U postgres -d rawberry_test
 ```
 
 Once PostgreSQL accepts connections, run the suite and stop the container after it finishes:
 
 ```bash
-TEST_DATABASE_URL=postgresql://postgres:contract-local-only@127.0.0.1:55432/rawberry_test \
+TEST_DATABASE_URL=postgresql://postgres:local-test-only@127.0.0.1:55432/rawberry_test \
   USE_MOCK_CHAT=true python -B -m pytest tests rawberry-api/tests -p no:cacheprovider
 docker stop rawberry-validation-pg16
 ```
@@ -132,7 +132,7 @@ docker exec -i rawberry-validation-pg16 psql -U postgres -d rawberry_test \
 docker exec -i rawberry-validation-pg16 psql -U postgres -d rawberry_test \
   -v ON_ERROR_STOP=1 < rawberry-db/migrations/answer_support_003.sql
 env -u DATABASE_URL PYTHONPATH=rawberry-api DEVELOPER_UPLOAD_API_KEY=test-upload-key \
-  TEST_DATABASE_URL=postgresql://postgres:contract-local-only@127.0.0.1:55432/rawberry_test \
+  TEST_DATABASE_URL=postgresql://postgres:local-test-only@127.0.0.1:55432/rawberry_test \
   python -B tests/e2e/serve_demo.py
 ```
 

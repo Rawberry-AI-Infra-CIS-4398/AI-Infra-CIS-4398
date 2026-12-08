@@ -257,7 +257,7 @@ def verify(archive: Path, report: dict) -> None:
     report["artifact_sha256"] = digest.hexdigest()
     extraction = Path(tempfile.mkdtemp(prefix="rawberry-release-extracted-"))
     unrelated = Path(tempfile.mkdtemp(prefix="rawberry-release-working-"))
-    report.update(extraction_path=str(extraction), working_directory=str(unrelated))
+    report.update(fresh_extraction=True, unrelated_working_directory=True)
     extract_archive(archive, extraction)
     application = extraction / "RAWBerry"
     executable = application / ("RAWBerry.exe" if os.name == "nt" else "RAWBerry")
@@ -269,7 +269,6 @@ def verify(archive: Path, report: dict) -> None:
     port = available_port()
     api = LocalApi(port)
     log_path = unrelated / "RAWBerry-verification.log"
-    report["process_log"] = str(log_path)
     with log_path.open("wb") as log:
         process = subprocess.Popen(
             [str(executable), "--port", str(port)], cwd=unrelated, env=clean_environment(),
@@ -309,7 +308,7 @@ def main() -> int:
     parser.add_argument("--output-report", type=Path, help="Also save the verification JSON at this path.")
     arguments = parser.parse_args()
     report = {
-        "archive": str(arguments.archive.resolve()), "status": "failed",
+        "archive": arguments.archive.name, "status": "failed",
         "verified_at_utc": datetime.now(timezone.utc).isoformat(),
         "scope": "Fresh extraction and unrelated working directory on the current host; not a clean OS installation.",
     }

@@ -16,7 +16,7 @@ For later runs, use `.\run.ps1`. From any other directory, invoke the script by
 its relative or absolute path; for this checkout:
 
 ```powershell
-& 'C:\Users\wuh71\Downloads\AI-Infra-CIS-4398\run.ps1'
+& 'C:\path\to\AI-Infra-CIS-4398\run.ps1'
 ```
 
 Options: `-Port 8001`, `-BindAddress 127.0.0.1`, and `-NoReload`.
