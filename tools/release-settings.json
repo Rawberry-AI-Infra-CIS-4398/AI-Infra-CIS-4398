@@ -1,0 +1,9 @@
+{
+  "APP_ENV": "development",
+  "DATABASE_URL": "",
+  "USE_MOCK_CHAT": "true",
+  "DEVELOPER_UPLOAD_API_KEY": "local-demo-key",
+  "CHAT_RATE_LIMIT": "20",
+  "UPLOAD_RATE_LIMIT": "10",
+  "RATE_LIMIT_WINDOW_SECONDS": "60"
+}
