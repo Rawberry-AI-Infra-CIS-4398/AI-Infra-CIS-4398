@@ -1,5 +1,9 @@
 # AI-Infra-CIS-4398
 
+The submission's [plain-text release README](README.txt) lists implemented features,
+known bugs and limitations, and complete local/container/Google Cloud build,
+installation, configuration, cleanup, and verification instructions.
+
 RAWBerry provides backend API endpoints for document ingestion, chunking, RAG
 retrieval, and AI model integration.
 
@@ -9,7 +13,7 @@ Chat questions and answers are stored separately as conversation history.
 Authentication, login, registration, and account management belong to the upstream
 application. This backend is responsible for user-scoped storage and retrieval
 using trusted user context supplied by that application's backend or gateway.
-All data endpoints require `X-User-ID` from that trusted upstream service. Storage,
+User-scoped data endpoints require `X-User-ID` from that trusted upstream service. Storage,
 retrieval, preferences, and persistent conversation histories are scoped to that ID.
 The header itself is not authentication; upstream must prevent identity spoofing.
 
@@ -21,7 +25,8 @@ See the [validation guide](docs/validation-and-testing.md) for backend,
 database, and local QuagBot browser checks.
 ## Requirements
 - Python 3.12+
-- And more
+- PostgreSQL with pgvector for persistence; Google Cloud credentials for real AI.
+- Docker and Google Cloud CLI for container/cloud deployment; see [README.txt](README.txt).
 
 Install all project dependencies from the repository root:
 

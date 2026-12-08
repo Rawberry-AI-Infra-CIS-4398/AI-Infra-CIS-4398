@@ -3,6 +3,9 @@
 FastAPI backend for medical and education document retrieval, Gemini chat,
 conversation history, and read-only conversation sharing.
 
+See the [release README](../README.txt) for the implemented feature inventory,
+known bugs/limitations, and complete build, installation, and deployment instructions.
+
 ## Run locally
 
 Requires Python 3.12+. From the repository root:
@@ -64,7 +67,7 @@ Authentication and account management belong to the upstream application.
 - User data routes require `X-User-ID`, supplied by the authenticated upstream backend or gateway.
 - IDs are case-sensitive, 1-128 printable ASCII characters without spaces. The reserved IDs `corpus:medical` and `corpus:education` cannot identify users.
 - `X-User-ID` is not authentication. The upstream service must strip client-supplied identity headers, supply the authenticated user's ID, and restrict direct API access.
-- Upload POST routes require `X-Developer-Key` matching `DEVELOPER_UPLOAD_API_KEY`; they do not require `X-User-ID`. Keep the key out of frontend code and Git.
+- Shared corpus POST routes (`/uploadedu`, `/uploadmedical`) require `X-Developer-Key` matching `DEVELOPER_UPLOAD_API_KEY`; they do not require `X-User-ID`. Personal POST `/upload` requires `X-User-ID` instead. Keep the developer key out of frontend code and Git.
 - `/`, `/health`, `/health/db`, and documentation routes require neither header. Cloud Run IAM access rules still apply.
 
 In Swagger, enter the appropriate header under **Try it out**. JSON request bodies
@@ -471,6 +474,7 @@ inspect startup logs instead.
 | 409 | Conversation already generating or a superseded turn. |
 | 413 | File exceeds 25 MiB. |
 | 422 | Missing/invalid user header or invalid request payload. |
+| 429 | Per-user chat or personal-upload rate limit exceeded; respect Retry-After. |
 | 503 | Storage/embeddings unavailable, uploads not configured, or database health check failed. |
 
 After an SSE stream starts, generation failures arrive as a `failed` event rather
