@@ -63,5 +63,9 @@ Use a clean Python 3.12+ virtual environment, then from the repository root:
   python -m pip install -r rawberry-api/requirements.txt pyinstaller==6.22.0
   python tools/build_release.py --version 1.0.0
   python tools/verify_release.py dist/RAWBerry-v1.0.0-Windows-x64.zip
+  python tools/release_audit.py dist/RAWBerry-v1.0.0-Windows-x64.zip
+The build rejects sensitive-file/pattern matches and scrubs upstream native build
+paths in generated library copies. Verification reports contain artifact names
+and results, without absolute extraction paths or local log locations.
 The output is under dist, which is ignored by Git. Build with the target OS and
 architecture's Python; PyInstaller is not a cross-compiler. No Makefile is required.
