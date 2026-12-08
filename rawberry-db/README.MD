@@ -52,7 +52,7 @@ corpus.
 
 ## Conversation retention
 
-Conversations expire after 24 hours of inactivity. The API hides expired
+Conversations expire after 7 days of inactivity. The API hides expired
 conversations immediately; physical deletion requires a scheduled
 `python -m app.cleanup_conversations` run from `rawberry-api`. Cleanup never deletes
 documents or preferences. See the API README for batching and deployment details.
