@@ -1,6 +1,11 @@
 RAWBERRY API - RELEASE README
 Release documentation reviewed: December 7, 2026
 
+Hosted API: https://runberry-694004167309.us-east4.run.app
+Interactive documentation: https://runberry-694004167309.us-east4.run.app/docs
+These are the deployed Cloud Run service addresses. The standalone executable
+starts a separate local instance at http://127.0.0.1:8000 by default.
+
 1. PROJECT AND TARGET ENVIRONMENTS
 
 RAWBerry is the Python/FastAPI backend for medical and education document
@@ -94,6 +99,18 @@ Features above describe this release, not unmerged branches or proposed work.
   use rawberry-api/requirements.txt. Do not assume optional experiment setup was tested.
 
 4. PREREQUISITES AND SOURCE INSTALLATION
+
+Standalone Windows alternative (Python is not needed on the receiving PC):
+Extract RAWBerry-v1.0.0-Windows-x64.zip completely, read RAWBerry/START-HERE.txt,
+and run RAWBerry/RAWBerry.exe. Keep _internal and config beside the executable.
+Settings default to local temporary memory/mock mode. The full cloud mode still
+needs the PostgreSQL and Vertex configuration described below. Swagger UI loads
+its browser library from a CDN; the API and README work without that CDN.
+Build tooling: install API dependencies plus pyinstaller==6.22.0, then run
+python tools/build_release.py --version 1.0.0. Rebuild on each target OS; only the
+Windows x64 native archive is verified here. Verification tooling extracts to an
+unrelated temporary folder and exercises the standalone executable:
+python tools/verify_release.py dist/RAWBerry-v1.0.0-Windows-x64.zip
 
 Install Git and Python 3.12 or newer (the Docker image and CI use Python 3.12).
 For persistent storage, install PostgreSQL with pgvector and the psql client, or

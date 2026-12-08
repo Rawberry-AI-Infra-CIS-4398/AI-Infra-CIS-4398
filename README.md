@@ -1,8 +1,23 @@
 # AI-Infra-CIS-4398
 
+Hosted API: https://runberry-694004167309.us-east4.run.app
+
+Interactive API documentation: https://runberry-694004167309.us-east4.run.app/docs
+
+These addresses refer to the deployed Cloud Run service. The standalone executable
+starts a separate local instance at http://127.0.0.1:8000 by default.
+
 The submission's [plain-text release README](README.txt) lists implemented features,
 known bugs and limitations, and complete local/container/Google Cloud build,
 installation, configuration, cleanup, and verification instructions.
+
+For the standalone Windows executable, extract `RAWBerry-v1.0.0-Windows-x64.zip`
+and read `RAWBerry/START-HERE.txt`. Keep the executable, `_internal`, and `config`
+folders together. No Python installation is needed to run that bundle. It defaults
+to local mock/in-memory mode; real cloud services require configuration.
+To rebuild: `python tools/build_release.py --version 1.0.0` in an environment with
+the API dependencies and `pyinstaller==6.22.0`. Verify a fresh extraction with
+`python tools/verify_release.py dist/RAWBerry-v1.0.0-Windows-x64.zip`.
 
 RAWBerry provides backend API endpoints for document ingestion, chunking, RAG
 retrieval, and AI model integration.

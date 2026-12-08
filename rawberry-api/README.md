@@ -3,6 +3,13 @@
 FastAPI backend for medical and education document retrieval, Gemini chat,
 conversation history, and read-only conversation sharing.
 
+Hosted API: https://runberry-694004167309.us-east4.run.app
+
+Interactive documentation: https://runberry-694004167309.us-east4.run.app/docs
+
+The standalone executable runs a separate local instance; it does not launch or
+reconfigure the hosted service.
+
 See the [release README](../README.txt) for the implemented feature inventory,
 known bugs/limitations, and complete build, installation, and deployment instructions.
 
