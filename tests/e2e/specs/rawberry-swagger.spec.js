@@ -215,6 +215,29 @@ test('Swagger shows claim support for exact quotes and assessed paraphrases', as
   expect(unsupported.answer_support).toBeNull();
 });
 
+test('Swagger credits a paraphrase supported by adjacent sentences in extracted text', async ({ page }) => {
+  const user = `swagger-quote-format-${randomUUID()}`;
+  const filename = 'clerk-registry.txt';
+  const quote = 'The clerk’s office keeps the registry.It lists 25 patients.';
+  const message = 'How many patients are in the registry kept by the clerk’s office?';
+  await page.goto('/docs');
+  await execute(page, 'POST', '/upload', {
+    user, domain: 'education', status: 201,
+    files: [{ name: filename, mimeType: 'text/plain', buffer: Buffer.from(quote) }],
+  });
+  const { id } = await execute(page, 'POST', '/conversations', {
+    user, status: 201, body: { title: 'Adjacent evidence sentences', domain: 'education' },
+  });
+  const { answer_support: scores } = await execute(page, 'POST', '/chat', {
+    user, body: { conversation_id: id, message },
+    support: { label: 'Claim support: 100% · 1 of 1 claims supported', citations: [filename] },
+    claim: { text: 'The registry kept by the clerk’s office lists 25 patients.', quote, filename },
+  });
+  expect(scores).toMatchObject({ percent: 0, claim_support_percent: 100, supported_claims: 1 });
+  const history = await execute(page, 'GET', '/conversations/{conversation_id}/messages', { user, id });
+  expect(history[1].answer_support).toEqual(scores);
+});
+
 test('Swagger scores and saves five claim support cases using the three local PDFs', async ({ page }) => {
   const pdfDir = process.env.RAWBERRY_PDF_DIR;
   test.skip(!pdfDir, 'Set RAWBERRY_PDF_DIR to the directory containing the three demo PDFs');

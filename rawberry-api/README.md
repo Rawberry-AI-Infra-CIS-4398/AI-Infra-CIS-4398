@@ -176,20 +176,20 @@ Partial scores round to a whole percentage between 1% and 99%. A verified exact
 quote counts as supported when Gemini omits the assessment. Paraphrases qualify
 when a quote checks out against the retrieved passage and Gemini assesses it as
 supporting the whole claim. Digit-written values in the answer must appear in the
-quoted text and its enclosing sentence. Claims with conflicting, missing, or
+quoted text and its enclosing sentences. Claims with conflicting, missing, or
 insufficient evidence count toward the total and receive zero credit. This is a
 model estimate.
 
 Gemini proposes evidence and assessments in a trailing section of the same
 streamed response. RAWBerry keeps that section out of the visible reply and
-checks each quote against its cited passage after normalizing whitespace.
+checks each quote against its cited passage. Quotes can span adjacent sentences.
 Individually cited sentences on the same line count as separate claims. RAWBerry
 uses their citation labels to assign proposed evidence and skips ambiguous
 proposals when several claims share a label and the quote cannot identify one.
-A clause can earn full credit when it matches within one complete source sentence.
-RAWBerry skips a clipped sentence candidate when it cannot establish the left
-boundary. Each assessed claim has a `support_status`, and Swagger displays the
-enclosing source sentence with the filename and PDF page when available.
+The support check tolerates straight or curly quotation marks and missing spaces
+between sentences, which can occur in extracted text. A quote needs complete
+surrounding sentences so the reader can see any qualifications. Swagger displays
+the original surrounding text with the filename and PDF page when available.
 
 The existing `answer_support.percent` and `verified_claims` fields measure exact
 quote coverage. A `citation` accompanies a match between the answer and a

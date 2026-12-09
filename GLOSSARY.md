@@ -25,7 +25,7 @@ RAWBerry answers questions using source documents from the conversation's corpus
 **Retrieval match**: A percentage describing how closely the best retrieved passage matches the current question. It does not estimate answer correctness or whether the answer is supported.
 _Avoid_: Model confidence, answer confidence
 
-**Claim support**: The estimated percentage of all factual claims in an answer backed by the retrieved passages. A checked excerpt earns full credit when it supports the entire claim, even if it covers only part of a source sentence. When a score is available, unassessed claims count toward the total.
+**Claim support**: The estimated percentage of all factual claims in an answer backed by the retrieved passages. An assessed quote can be a clause or span consecutive sentences when it supports the entire claim. When a score is available, unassessed claims count toward the total.
 
 **Claim support availability**: When no claim can be assessed, Claim support is Unavailable. A score of 0% means the check completed and found no supported claims.
 

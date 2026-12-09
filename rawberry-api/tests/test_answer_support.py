@@ -91,6 +91,54 @@ def test_declaration_clause_is_supported_by_its_enclosing_sentence(ending):
     assert score.claims[0].source_quote.quote == sentence
 
 
+@pytest.mark.parametrize('quote', [
+    "The clerk's office keeps the registry. It lists 25 patients.",
+    'The clerk’s office keeps the registry.It lists 25 patients.',
+])
+def test_claim_support_accepts_adjacent_sentences_and_preserves_source_formatting(quote):
+    claim = 'The registry kept by the clerk’s office lists 25 patients.'
+    context = 'The clerk’s office keeps the registry.It lists 25 patients.'
+    source = SOURCE.model_copy(update={
+        'excerpt': f'The previous year was different.{context}The registry is reviewed annually.',
+        'chunk_index': 2,
+    })
+    evidence = json.dumps([{'line': 1, 'source': 1, 'quote': quote, 'assessment': 'supported'}])
+
+    score = score_answer(claim, [evidence], [source])
+
+    assert (score.claim_support_percent, score.supported_claims, score.percent) == (100, 1, 0)
+    assert score.claims[0].source_quote.quote == context
+
+
+def test_clause_support_handles_a_sentence_ending_without_a_space():
+    sentence = 'Gen. Morgan knew the land and used that knowledge well.'
+    source = SOURCE.model_copy(update={'excerpt': f'{sentence}The British knew less about the region.'})
+    evidence = json.dumps([{
+        'line': 1, 'source': 1, 'quote': 'used that knowledge well.', 'assessment': 'supported',
+    }])
+
+    score = score_answer('Morgan made good use of his local knowledge.', [evidence], [source])
+
+    assert score.claim_support_percent == 100
+    assert score.claims[0].source_quote.quote == sentence
+
+
+@pytest.mark.parametrize('excerpt,quote,starts_page', [
+    ('The clerk keeps the register. It lists 25 patients.', 'The clerkkeeps the register.', True),
+    ('The clerk keeps the register. It lists 25 patients.', 'The clerk keeps the register. It lists 24 patients.', True),
+    ('keeps the register.It lists 25 patients.', 'keeps the register. It lists 25 patients.', False),
+    ('The clerk keeps the register.It lists 25 patients', 'The clerk keeps the register. It lists 25 patients', True),
+])
+def test_flexible_quotes_still_require_contiguous_text_with_complete_context(excerpt, quote, starts_page):
+    source = SOURCE.model_copy(update={'excerpt': excerpt, 'starts_page': starts_page})
+    evidence = json.dumps([{'line': 1, 'source': 1, 'quote': quote, 'assessment': 'supported'}])
+
+    score = score_answer('The registry lists 25 patients.', [evidence], [source])
+
+    assert score.claim_support_percent is None
+    assert score.claims[0].source_quote is None
+
+
 def test_excerpt_cannot_turn_a_decimal_into_a_different_number():
     source = SOURCE.model_copy(update={'excerpt': 'The container holds 5.5 mL.'})
     evidence = json.dumps([{'line': 1, 'source': 1, 'quote': 'The container holds 5', 'assessment': 'supported'}])

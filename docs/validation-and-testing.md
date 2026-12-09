@@ -143,7 +143,7 @@ from `tests/e2e` with the same Python environment activated:
 PLAYWRIGHT_HEADLESS=true npm test -- specs/rawberry-swagger.spec.js specs/rawberry-demo.spec.js
 ```
 
-Expect four Swagger browser tests and one HTTP test. Stop the server with Ctrl+C
+Expect five Swagger browser tests and one HTTP test. Stop the server with Ctrl+C
 and remove the disposable database with `docker stop rawberry-validation-pg16`.
 If port 8000 is occupied, set `RAWBERRY_DEMO_PORT` for both the demo and Playwright.
 
@@ -172,8 +172,9 @@ These ranges are extracted text locations, not printed PDF line labels.
 Use a complete uploaded sentence as the question for a 100% retrieval match.
 The local demo returns that sentence verbatim with a verified citation. Check
 that **Claim support: 100% · 1 of 1 claims supported** appears directly below
-**Retrieval match**. The Swagger test also checks a supported paraphrase with a
-valid source quote. Expect **100% Claim support** and the full cited sentence.
+**Retrieval match**. The Swagger tests also check paraphrases backed by one
+sentence or adjacent sentences with missing spacing. Expect **100% Claim support**
+and the full cited source text.
 Inspect the `delta` events for the visible answer. The completed event carries
 the score, claim assessments, and source locations.
 
